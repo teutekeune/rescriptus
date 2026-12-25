@@ -2,6 +2,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include "ppc.h"
+#include "arm.h"
 #ifdef __APPLE__
 #include <libkern/OSCacheControl.h>
 #define FLUSH_ICACHE(p, n) sys_icache_invalidate((p), (n))
@@ -14,16 +15,19 @@
 
 static struct { uint32_t pc; uint32_t *code; } map[SLOTS];
 static uint8_t *cache, *top, *end;
+static unsigned generation;         /* bumped by every flush */
 static int (*enter)(ppc_cpu *, uint8_t *mem, void *code);
 
 void jit_flush(void)
 {
     memset(map, 0, sizeof map);
     top = cache + 16;               /* keep the trampoline */
+    generation++;
 }
 
 int jit_init(size_t bytes)
 {
+    if (bytes > (32u << 20)) bytes = 32u << 20;     /* reach of an ARM B */
     static const uint32_t tramp[] = {
         0xE92D4FF8,                 /* push {r3-r11, lr}  (keeps sp aligned) */
         0xE1A04000,                 /* mov r4, r0 */
@@ -58,9 +62,20 @@ static uint32_t *lookup(const ppc_cpu *cpu, uint32_t pc)
 
 int jit_run(ppc_cpu *cpu)
 {
+    uint32_t *code = lookup(cpu, cpu->pc);
     for (;;) {
-        int why = enter(cpu, cpu->mem, lookup(cpu, cpu->pc));
-        if (why == EXIT_ICBI) { jit_flush(); continue; }
-        if (why != EXIT_NEXT) return why;
+        cpu->link_site = 0;
+        int why = enter(cpu, cpu->mem, code);
+        if (why == EXIT_ICBI) jit_flush();          /* drops all links too */
+        else if (why != EXIT_NEXT) return why;
+
+        unsigned before = generation;
+        code = lookup(cpu, cpu->pc);
+        /* if lookup() flushed, the slot we would patch no longer exists */
+        if (why == EXIT_NEXT && cpu->link_site && generation == before) {
+            uint32_t *site = (uint32_t *)(uintptr_t)cpu->link_site;
+            patch(site, code, AL);
+            FLUSH_ICACHE(site, 4);
+        }
     }
 }

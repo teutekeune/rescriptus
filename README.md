@@ -7,7 +7,7 @@
 ## Layout
 - src/translate.c  decodes a PPC basic block and emits A32 code
 - src/arm.h        ARM instruction encoders
-- src/jit.c        code cache and dispatcher
+- src/jit.c        code cache, dispatcher and block chaining
 - src/main.c       test runner (exit and write syscalls only)
 
 ## Works
@@ -24,10 +24,12 @@ multiple), LR/CTR/XER, icbi.
 6. The commpage at 0xffff8000
 7. Signals, threads (per-thread cpu state, locked code cache)
 8. AltiVec (NEON), or report a G3 so software avoids it
-9. Speed: block chaining, register caching, lazy CR
+9. Speed: register caching, lazy CR, chaining of blr/bctr
 
 ## Known limits
 - Overflow forms (addo etc.) and XER[OV] are not implemented.
+- Chained loops stay in translated code, so signal or thread preemption will
+  need a way to unlink blocks or a check in each block.
 - The block table is direct mapped; collisions retranslate until a flush.
 - Self-modifying code is only noticed through icbi.
 - The code cache is mapped RWX. A Mach-O kernel that enforces code signing

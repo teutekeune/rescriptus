@@ -13,6 +13,14 @@ static void get0(code_t c, int r, int g) { if (g) get(c, r, g); else movimm(c, r
 /* leave the block; target pc is a constant, or in r6 when reg != 0 */
 static void leave(code_t c, uint32_t pc, int reg, int why)
 {
+    /* A constant-target exit can be chained. The slot starts as a branch to
+     * the next instruction; jit_run() later repoints it at the target block. */
+    if (!reg && why == EXIT_NEXT) {
+        uint32_t *site = branch_fwd(c);
+        patch(site, site + 1, AL);
+        movimm(c, R0, (uint32_t)(uintptr_t)site);
+        str_cpu(c, R0, OFF(link_site));
+    }
     if (!reg) movimm(c, R6, pc);
     str_cpu(c, R6, OFF(pc));
     movimm(c, R0, why);

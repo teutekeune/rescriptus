@@ -9,4 +9,9 @@ for s in $(seq 1 ${N:-200}); do
     qemu-ppc t.elf > ref || { echo "reference run failed"; exit 1; }
     qemu-arm ../../ppcrun t.bin > got && [ -s ref ] && cmp -s ref got || { echo "seed $s differs"; fail=$((fail+1)); }
 done
+# self-modifying code; exit status must be 2 (old code) + 40 (new code)
+$P-as ../smc.s -o smc.o && $P-ld -Ttext=0x100000 smc.o -o smc.elf || exit 1
+$P-objcopy -O binary smc.elf smc.bin
+qemu-arm ../../ppcrun smc.bin; have=$?
+[ $have = 42 ] || { echo "smc: want 42, got $have"; fail=$((fail+1)); }
 echo "$fail failures"; [ $fail -eq 0 ]
