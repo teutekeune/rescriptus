@@ -11,13 +11,22 @@ static void put(code_t c, int r, int g) { str_cpu(c, r, OFF(gpr) + 4*g); }
 static void get0(code_t c, int r, int g) { if (g) get(c, r, g); else movimm(c, r, 0); }
 
 /* leave the block; target pc is a constant, or in r6 when reg != 0 */
-static void leave(code_t c, uint32_t pc, int reg, int why)
+static void leave(code_t c, uint32_t pc, int reg, int why, int backward)
 {
     /* A constant-target exit can be chained. The slot starts as a branch to
      * the next instruction; jit_run() later repoints it at the target block. */
     if (!reg && why == EXIT_NEXT) {
+        /* Any cycle of direct branches has a backward edge, so only those
+         * need to look for an interrupt request before following the link. */
+        uint32_t *stop = NULL;
+        if (backward) {
+            ldr_cpu(c, R0, OFF(interrupt));
+            dpi(c, AL, CMP, 1, 0, R0, 0);
+            stop = branch_fwd(c);
+        }
         uint32_t *site = branch_fwd(c);
         patch(site, site + 1, AL);
+        if (stop) patch(stop, site + 1, NE);
         movimm(c, R0, (uint32_t)(uintptr_t)site);
         str_cpu(c, R0, OFF(link_site));
     }
@@ -124,9 +133,9 @@ static void cond_branch(code_t c, uint32_t i, uint32_t pc, uint32_t target, int 
         OPS(TST, 0, R0, R1);
         cond[n] = (bo & 8) ? EQ : NE; skip[n] = branch_fwd(c); n++;
     }
-    leave(c, target, reg, EXIT_NEXT);
+    leave(c, target, reg, EXIT_NEXT, target <= pc);
     for (int k = 0; k < n; k++) patch(skip[k], *c, cond[k]);
-    if (n) leave(c, pc + 4, 0, EXIT_NEXT);
+    if (n) leave(c, pc + 4, 0, EXIT_NEXT, 0);
 }
 
 /* opcode 31. Returns 0 if unsupported. */
@@ -336,7 +345,8 @@ uint32_t *jit_translate(uint32_t *out, const ppc_cpu *cpu, uint32_t pc)
         case 18: {                          /* b, bl, ba, bla */
             int32_t li = (int32_t)(i << 6) >> 6 & ~3;
             if (i & 1) { movimm(c, R0, pc + 4); str_cpu(c, R0, OFF(lr)); }
-            leave(c, (i & 2) ? (uint32_t)li : pc + li, 0, EXIT_NEXT);
+            uint32_t target = (i & 2) ? (uint32_t)li : pc + li;
+            leave(c, target, 0, EXIT_NEXT, target <= pc);
             return out;
         }
         case 16: {                          /* bc */
@@ -372,21 +382,21 @@ uint32_t *jit_translate(uint32_t *out, const ppc_cpu *cpu, uint32_t pc)
             break;
         }
         case 17:                            /* sc */
-            leave(c, pc + 4, 0, EXIT_SYSCALL);
+            leave(c, pc + 4, 0, EXIT_SYSCALL, 0);
             return out;
         default:
             goto illegal;
         }
         /* icbi must leave the block so that stale code can be dropped */
         if (op == 31 && (i>>1 & 0x3FF) == 982) {
-            leave(c, pc + 4, 0, EXIT_ICBI);
+            leave(c, pc + 4, 0, EXIT_ICBI, 0);
             return out;
         }
         continue;
 illegal:
-        leave(c, pc, 0, EXIT_ILLEGAL);
+        leave(c, pc, 0, EXIT_ILLEGAL, 0);
         return out;
     }
-    leave(c, pc, 0, EXIT_NEXT);
+    leave(c, pc, 0, EXIT_NEXT, 0);      /* block length limit */
     return out;
 }

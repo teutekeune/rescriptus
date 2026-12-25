@@ -28,8 +28,9 @@ multiple), LR/CTR/XER, icbi.
 
 ## Known limits
 - Overflow forms (addo etc.) and XER[OV] are not implemented.
-- Chained loops stay in translated code, so signal or thread preemption will
-  need a way to unlink blocks or a check in each block.
+- jit_interrupt() stops guest code at the next backward or indirect branch.
+  Guest signal delivery and thread scheduling are not built on it yet, and
+  the block table and code cache are still not thread safe.
 - The block table is direct mapped; collisions retranslate until a flush.
 - Self-modifying code is only noticed through icbi.
 - The code cache is mapped RWX. A Mach-O kernel that enforces code signing

@@ -21,7 +21,9 @@ int main(int argc, char **argv)
     cpu.gpr[1] = MEM_SIZE - 64;
 
     for (;;) {
-        if (jit_run(&cpu) != EXIT_SYSCALL) {
+        int why = jit_run(&cpu);
+        if (why == EXIT_INTERRUPT) continue;    /* nothing to deliver yet */
+        if (why != EXIT_SYSCALL) {
             fprintf(stderr, "unsupported instruction %08x at %08x\n",
                     be32(cpu.mem + cpu.pc), cpu.pc);
             return 3;
