@@ -6,7 +6,7 @@ for s in $(seq 1 ${N:-200}); do
     $P-as -mregnames -a32 -mbig t.s -o t.o 2>/dev/null || $P-as t.s -o t.o || exit 1
     $P-ld -Ttext=0x100000 -Tdata=0x200000 t.o -o t.elf || exit 1
     $P-objcopy -O binary t.elf t.bin
-    qemu-ppc t.elf > ref || { echo "reference run failed"; exit 1; }
+    qemu-ppc -cpu 7400 t.elf > ref || { echo "reference run failed"; exit 1; }
     qemu-arm ../../ppcrun t.bin > got && [ -s ref ] && cmp -s ref got || { echo "seed $s differs"; fail=$((fail+1)); }
 done
 # self-modifying code; exit status must be 2 (old code) + 40 (new code)

@@ -8,6 +8,8 @@
 - src/translate.c  decodes a PPC basic block and emits A32 code
 - src/arm.h        ARM instruction encoders
 - src/jit.c        code cache, dispatcher and block chaining
+- src/fallback.c   runs untranslated instructions in Ptolemy's interpreter
+- third_party/     code from other projects, with its licenses
 - src/macho.c      static Mach-O loader (thin and fat)
 - src/main.c       runner (exit and write syscalls only)
 
@@ -17,18 +19,17 @@ branches, integer loads/stores (incl. update, indexed, byte-reversed,
 multiple, string immediate), traps, LR/CTR/XER, icbi.
 
 ## Missing, roughly in the order Mac OS X userspace will need it
-1. lwarx/stwcx. (atomics; needs LDREX/STREX or a threading-safe scheme)
+1. Native atomics (lwarx/stwcx. are interpreted and only safe with one thread)
 2. mftb, mfspr VRSAVE, dcbz (32 bytes on the CPUs OS X expects), lswx/stswx
-3. FPU (map to VFPv3; FPSCR rounding/exception bits are the hard part)
+3. Native FPU translation (interpreted today, so slow)
 4. Dynamic Mach-O: dyld and shared libraries
 5. Darwin syscalls and Mach traps with byte-swapping of every structure
 6. The commpage at 0xffff8000
 7. Signals, threads (per-thread cpu state, locked code cache)
-8. AltiVec (NEON), or report a G3 so software avoids it
+8. AltiVec on NEON (interpreted today)
 9. Speed: register caching, lazy CR, chaining of blr/bctr
 
 ## Known limits
-- Overflow forms (addo etc.) and XER[OV] are not implemented.
 - jit_interrupt() stops guest code at the next backward or indirect branch.
   Guest signal delivery and thread scheduling are not built on it yet, and
   the block table and code cache are still not thread safe.

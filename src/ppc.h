@@ -2,16 +2,8 @@
 #define PPC_H
 #include <stdint.h>
 #include <stddef.h>
+#include "cpu.h"
 
-/* Guest CPU state. Generated code addresses it through r4. */
-typedef struct ppc_cpu {
-    uint32_t gpr[32];
-    uint32_t pc, lr, ctr, cr;
-    uint32_t xer_so, xer_ca;
-    uint32_t link_site;         /* exit slot waiting to be chained, or 0 */
-    uint32_t interrupt;         /* set through jit_interrupt() */
-    uint8_t *mem;               /* host address of guest address 0 */
-} ppc_cpu;
 
 enum { EXIT_NEXT, EXIT_SYSCALL, EXIT_ILLEGAL, EXIT_ICBI, EXIT_INTERRUPT, EXIT_TRAP };
 

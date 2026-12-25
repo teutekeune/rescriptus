@@ -16,6 +16,7 @@ int main(int argc, char **argv)
     FILE *f = argc > 1 ? fopen(argv[1], "rb") : NULL;
     if (!f) { fprintf(stderr, "usage: %s program [args...]\n", argv[0]); return 2; }
     cpu.mem = calloc(1, MEM_SIZE);
+    cpu.mem_size = MEM_SIZE;
     if (!cpu.mem || jit_init(4u << 20)) { perror("init"); return 2; }
     static uint8_t file[MEM_SIZE];
     size_t len = fread(file, 1, sizeof file, f);

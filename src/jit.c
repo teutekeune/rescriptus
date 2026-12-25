@@ -69,7 +69,9 @@ int jit_run(ppc_cpu *cpu)
         cpu->link_site = 0;
         int why = enter(cpu, cpu->mem, code);
         if (why == EXIT_ICBI) jit_flush();          /* drops all links too */
-        else if (why != EXIT_NEXT) return why;
+        else if (why == EXIT_ILLEGAL) {             /* not translated */
+            if (fallback_step(cpu)) return why;
+        } else if (why != EXIT_NEXT) return why;
 
         unsigned before = generation;
         code = lookup(cpu, cpu->pc);

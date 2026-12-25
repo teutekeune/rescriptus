@@ -229,12 +229,16 @@ static int op31(code_t c, uint32_t i)
 
     case 339: case 467: {                   /* mfspr, mtspr */
         int spr = b << 5 | a;
-        if (spr == 1) {                     /* XER: SO and CA only, no OV */
+        if (spr == 1) {                     /* XER, held as separate fields */
             if (xo == 339) {
                 ldr_cpu(c, R0, OFF(xer_so));
                 dp(c, AL, MOV, 0, R0, 0, R0, LSL, 31);
                 ldr_cpu(c, R1, OFF(xer_ca));
                 dp(c, AL, ORR, 0, R0, R0, R1, LSL, 29);
+                ldr_cpu(c, R1, OFF(xer_ov));
+                dp(c, AL, ORR, 0, R0, R0, R1, LSL, 30);
+                ldr_cpu(c, R1, OFF(xer_bc));
+                OP(ORR, R0, R0, R1);
                 put(c, R0, d);
             } else {
                 get(c, R0, d);
@@ -243,6 +247,11 @@ static int op31(code_t c, uint32_t i)
                 dp(c, AL, MOV, 0, R1, 0, R0, LSR, 29);
                 dpi(c, AL, AND, 0, R1, R1, 1);
                 str_cpu(c, R1, OFF(xer_ca));
+                dp(c, AL, MOV, 0, R1, 0, R0, LSR, 30);
+                dpi(c, AL, AND, 0, R1, R1, 1);
+                str_cpu(c, R1, OFF(xer_ov));
+                dpi(c, AL, AND, 0, R1, R0, 0x7F);
+                str_cpu(c, R1, OFF(xer_bc));
             }
             return 1;
         }
