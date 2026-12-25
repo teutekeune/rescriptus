@@ -138,6 +138,22 @@ static void cond_branch(code_t c, uint32_t i, uint32_t pc, uint32_t target, int 
     if (n) leave(c, pc + 4, 0, EXIT_NEXT, 0);
 }
 
+/* tw/twi with the operands in r0 and r1. The block continues if no selected
+ * condition holds. */
+static void trap(code_t c, int to, uint32_t pc)
+{
+    static const int cond[5] = { HI, CC, EQ, GT, LT };  /* TO bits 1,2,4,8,16 */
+    uint32_t *hit[5], *over;
+    OPS(CMP, 0, R0, R1);
+    for (int k = 0; k < 5; k++)
+        hit[k] = (to >> k & 1) ? branch_fwd(c) : NULL;
+    over = branch_fwd(c);
+    for (int k = 0; k < 5; k++)
+        if (hit[k]) patch(hit[k], *c, cond[k]);
+    leave(c, pc, 0, EXIT_TRAP, 0);
+    patch(over, *c, AL);
+}
+
 /* opcode 31. Returns 0 if unsupported. */
 static int op31(code_t c, uint32_t i)
 {
@@ -159,6 +175,13 @@ static int op31(code_t c, uint32_t i)
         break;
     case 202:                               /* addze */
         get(c, R0, a); load_ca(c); dpi(c, AL, ADC, 1, R0, R0, 0); save_ca(c); break;
+    case 200:                               /* subfze: ~a + CA */
+        get(c, R0, a); load_ca(c); dpi(c, AL, RSC, 1, R0, R0, 0); save_ca(c); break;
+    case 234: case 232:                     /* addme, subfme */
+        get(c, R0, a); movimm(c, R1, ~0u); load_ca(c);
+        if (xo == 234) OPS(ADC, R0, R0, R1); else OPS(SBC, R0, R1, R0);
+        save_ca(c);
+        break;
     case 104: get(c, R0, a); dpi(c, AL, RSB, 0, R0, R0, 0); break;
     case 235: get(c, R0, a); get(c, R1, b); mul(c, R0, R0, R1); break;
     case 75: case 11:                       /* mulhw, mulhwu */
@@ -242,6 +265,30 @@ static int op31(code_t c, uint32_t i)
     case 982: return 1;                  /* icbi: handled by caller */
     case 598: case 854: case 278: case 246: case 54: case 86:
         return 1;                           /* sync, eieio, cache hints */
+
+    case 597: case 725: {                   /* lswi, stswi */
+        int left = b ? b : 32, store = xo == 725, reg = d;
+        get0(c, R0, a);
+        for (int k = 0; left; k++, left--) {
+            int shift = 24 - 8 * (k & 3);
+            if ((k & 3) == 0) {
+                if (store) get(c, R1, reg); else movimm(c, R2, 0);
+            }
+            if (store) {
+                dp(c, AL, MOV, 0, R2, 0, R1, LSR, shift);
+                strb_mem(c, R2, R0);
+            } else {
+                ldrb_mem(c, R1, R0);
+                dp(c, AL, ORR, 0, R2, R2, R1, LSL, shift);
+            }
+            dpi(c, AL, ADD, 0, R0, R0, 1);
+            if ((k & 3) == 3 || left == 1) {
+                if (!store) put(c, R2, reg);
+                reg = (reg + 1) & 31;
+            }
+        }
+        return 1;
+    }
 
     default: {                              /* indexed loads and stores */
         int kind, store, update = 0;
@@ -339,7 +386,12 @@ uint32_t *jit_translate(uint32_t *out, const ppc_cpu *cpu, uint32_t pc)
                 dpi(c, AL, ADD, 0, R0, R0, 4);
             }
             break;
+        case 3:                             /* twi */
+            get(c, R0, a); movimm(c, R1, (uint32_t)simm); trap(c, d, pc); break;
         case 31:
+            if ((i>>1 & 0x3FF) == 4) {      /* tw */
+                get(c, R0, a); get(c, R1, i>>11 & 31); trap(c, d, pc); break;
+            }
             if (!op31(c, i)) goto illegal;
             break;
         case 18: {                          /* b, bl, ba, bla */

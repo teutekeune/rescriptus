@@ -23,12 +23,12 @@ for r in range(14, 26):
 for n in range(600):
     d, a, b = R(), R(), R()
     dot = random.choice(["", "."])
-    k = random.randrange(12)
+    k = random.randrange(13)
     if k == 0:
         op = random.choice("add addc adde subf subfc subfe mullw mulhw mulhwu and andc or orc nor xor nand eqv slw srw sraw".split())
         print(f" {op}{dot} {d},{a},{b}")
     elif k == 1:
-        op = random.choice("neg addze cntlzw extsb extsh".split())
+        op = random.choice("neg addze subfze addme subfme cntlzw extsb extsh".split())
         print(f" {op}{dot} {d},{a}")
     elif k == 2:
         op = random.choice("addi addis addic subfic mulli addic.".split())
@@ -56,6 +56,10 @@ for n in range(600):
         print(f" mr 27,31\n {random.choice(['lwzu','stwu','lbzu','sthu'])} {d},8(27)\n subf {a},31,27")
         o = 4*random.randrange(40)
         print(f" mr 13,31\n stmw 20,128(31)\n stmw 24,{o}(13)\n lmw 24,{o}(13)")
+    elif k == 12:
+        nb, r = random.randint(1, 32), random.randint(14, 18)
+        print(f" addi 27,31,{random.randrange(200)}\n {random.choice(['lswi','stswi'])} {r},27,{nb}")
+        print(f" tw 27,{a},{a}")           # every condition but "equal": never fires
     elif k == 10:
         # forward conditional branch, then a counted loop
         c = random.choice("beq bne blt bgt ble bge".split())

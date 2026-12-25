@@ -2,24 +2,25 @@
 
     make            # CROSS= for a native ARM build
     make test       # differential test against qemu-ppc
-    qemu-arm ./ppcrun image.bin    # flat PPC binary, loaded at 0x100000
+    qemu-arm ./ppcrun program [args...]   # static PPC Mach-O, or flat binary
 
 ## Layout
 - src/translate.c  decodes a PPC basic block and emits A32 code
 - src/arm.h        ARM instruction encoders
 - src/jit.c        code cache, dispatcher and block chaining
-- src/main.c       test runner (exit and write syscalls only)
+- src/macho.c      static Mach-O loader (thin and fat)
+- src/main.c       runner (exit and write syscalls only)
 
 ## Works
 Integer arithmetic, logic, shifts/rotates, compares, CR logic, carry,
 branches, integer loads/stores (incl. update, indexed, byte-reversed,
-multiple), LR/CTR/XER, icbi.
+multiple, string immediate), traps, LR/CTR/XER, icbi.
 
 ## Missing, roughly in the order Mac OS X userspace will need it
 1. lwarx/stwcx. (atomics; needs LDREX/STREX or a threading-safe scheme)
-2. mftb, mfspr VRSAVE, dcbz (32 bytes on the CPUs OS X expects), string ops
+2. mftb, mfspr VRSAVE, dcbz (32 bytes on the CPUs OS X expects), lswx/stswx
 3. FPU (map to VFPv3; FPSCR rounding/exception bits are the hard part)
-4. Mach-O loader: fat/thin ppc images, dyld, initial stack layout
+4. Dynamic Mach-O: dyld and shared libraries
 5. Darwin syscalls and Mach traps with byte-swapping of every structure
 6. The commpage at 0xffff8000
 7. Signals, threads (per-thread cpu state, locked code cache)
