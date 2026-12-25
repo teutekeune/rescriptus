@@ -1,2 +1,35 @@
-# rescriptus
-PowerPC to armV7 for your devious macosx purposes
+# rescriptus: PowerPC (32-bit) to ARMv7 user-mode translator
+
+    make            # CROSS= for a native ARM build
+    make test       # differential test against qemu-ppc
+    qemu-arm ./ppcrun image.bin    # flat PPC binary, loaded at 0x100000
+
+## Layout
+- src/translate.c  decodes a PPC basic block and emits A32 code
+- src/arm.h        ARM instruction encoders
+- src/jit.c        code cache and dispatcher
+- src/main.c       test runner (exit and write syscalls only)
+
+## Works
+Integer arithmetic, logic, shifts/rotates, compares, CR logic, carry,
+branches, integer loads/stores (incl. update, indexed, byte-reversed,
+multiple), LR/CTR/XER, icbi.
+
+## Missing, roughly in the order Mac OS X userspace will need it
+1. lwarx/stwcx. (atomics; needs LDREX/STREX or a threading-safe scheme)
+2. mftb, mfspr VRSAVE, dcbz (32 bytes on the CPUs OS X expects), string ops
+3. FPU (map to VFPv3; FPSCR rounding/exception bits are the hard part)
+4. Mach-O loader: fat/thin ppc images, dyld, initial stack layout
+5. Darwin syscalls and Mach traps with byte-swapping of every structure
+6. The commpage at 0xffff8000
+7. Signals, threads (per-thread cpu state, locked code cache)
+8. AltiVec (NEON), or report a G3 so software avoids it
+9. Speed: block chaining, register caching, lazy CR
+
+## Known limits
+- Overflow forms (addo etc.) and XER[OV] are not implemented.
+- The block table is direct mapped; collisions retranslate until a flush.
+- Self-modifying code is only noticed through icbi.
+- The code cache is mapped RWX. A Mach-O kernel that enforces code signing
+  or W^X will need that relaxed (or an mprotect RW/RX scheme).
+- The test runner does no bounds checking on guest memory.

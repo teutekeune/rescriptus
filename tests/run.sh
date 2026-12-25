@@ -1,0 +1,12 @@
+#!/bin/sh
+mkdir -p tests/out; cd tests/out
+P=powerpc-linux-gnu; fail=0
+for s in $(seq 1 ${N:-200}); do
+    python3 ../gen.py $s > t.s
+    $P-as -mregnames -a32 -mbig t.s -o t.o 2>/dev/null || $P-as t.s -o t.o || exit 1
+    $P-ld -Ttext=0x100000 -Tdata=0x200000 t.o -o t.elf || exit 1
+    $P-objcopy -O binary t.elf t.bin
+    qemu-ppc t.elf > ref || { echo "reference run failed"; exit 1; }
+    qemu-arm ../../ppcrun t.bin > got && [ -s ref ] && cmp -s ref got || { echo "seed $s differs"; fail=$((fail+1)); }
+done
+echo "$fail failures"; [ $fail -eq 0 ]
