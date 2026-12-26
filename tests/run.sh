@@ -22,4 +22,13 @@ for kind in thin fat; do
     out=$(qemu-arm ../../ppcrun hello.$kind hi); rc=$?
     [ "$out" = hi ] && [ $rc = 2 ] || { echo "macho $kind: got '$out' $rc"; fail=$((fail+1)); }
 done
+# file and memory syscalls
+$P-as ../files.s -o files.o && $P-ld -Ttext=0x2000 files.o -o files.elf || exit 1
+$P-objcopy -O binary files.elf files.bin
+python3 ../mkmacho.py files.bin files.ppc thin
+printf 'big-endian file test\n' > in.txt
+{ cat in.txt; tail -c 4 in.txt; } > want.txt
+rm -f out.txt
+qemu-arm ../../ppcrun files.ppc in.txt out.txt; rc=$?
+[ $rc = 0 ] && cmp -s want.txt out.txt || { echo "files: failed at step $rc"; fail=$((fail+1)); }
 echo "$fail failures"; [ $fail -eq 0 ]

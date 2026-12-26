@@ -1,13 +1,11 @@
-/* Runs a static PPC Mach-O, or a flat big-endian image, with a tiny subset of
- * the Darwin syscall ABI (exit, write). */
-#include <errno.h>
+/* Runs a static PPC Mach-O, or a flat big-endian image, with the Darwin
+ * syscalls in syscall.c. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
-#include "ppc.h"
+#include "syscall.h"
 
-#define MEM_SIZE (16u << 20)
+#define MEM_SIZE (64u << 20)
 #define LOAD_AT  0x100000u
 
 int main(int argc, char **argv)
@@ -18,7 +16,7 @@ int main(int argc, char **argv)
     cpu.mem = calloc(1, MEM_SIZE);
     cpu.mem_size = MEM_SIZE;
     if (!cpu.mem || jit_init(4u << 20)) { perror("init"); return 2; }
-    static uint8_t file[MEM_SIZE];
+    static uint8_t file[16u << 20];
     size_t len = fread(file, 1, sizeof file, f);
     int complete = feof(f);
     fclose(f);
@@ -31,7 +29,10 @@ int main(int argc, char **argv)
         memcpy(cpu.mem + LOAD_AT, file, len);
         cpu.pc = LOAD_AT;
         cpu.gpr[1] = MEM_SIZE - 64;
+        cpu.image_end = LOAD_AT + len;
     }
+
+    darwin_init(MEM_SIZE, cpu.image_end);
 
     for (;;) {
         int why = jit_run(&cpu);
@@ -42,23 +43,7 @@ int main(int argc, char **argv)
                     be32(cpu.mem + cpu.pc), cpu.pc);
             return 3;
         }
-        uint32_t *r = cpu.gpr;
-        switch (r[0]) {
-        case 1: return (int)r[3];
-        case 4: {
-            ssize_t n = -1;
-            errno = EFAULT;
-            if (r[4] <= MEM_SIZE && r[5] <= MEM_SIZE - r[4])
-                n = write(r[3], cpu.mem + r[4], r[5]);
-            if (n < 0) { r[3] = errno; continue; }  /* error: no skip */
-            r[3] = (uint32_t)n;
-            break;
-        }
-        default:
-            fprintf(stderr, "unimplemented syscall %d\n", (int)r[0]);
-            return 4;
-        }
-        /* Darwin BSD calls skip one instruction on success. */
-        cpu.pc += 4;
+        int status = darwin_syscall(&cpu);
+        if (status >= 0) return status;
     }
 }

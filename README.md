@@ -12,7 +12,8 @@
 - src/fallback.c   runs untranslated instructions in Ptolemy's interpreter
 - third_party/     code from other projects, with its licenses
 - src/macho.c      static Mach-O loader (thin and fat)
-- src/main.c       runner (exit and write syscalls only)
+- src/main.c       runner
+- src/syscall.c    exit, read, write, open, close, lseek, mmap, munmap
 
 ## Works
 Integer arithmetic, logic, shifts/rotates, compares, CR logic, carry,
@@ -24,7 +25,8 @@ multiple, string immediate), traps, LR/CTR/XER, icbi.
 2. mftb, mfspr VRSAVE, dcbz (32 bytes on the CPUs OS X expects), lswx/stswx
 3. FPU: single-precision and fused arithmetic are still interpreted
 4. Dynamic Mach-O: dyld and shared libraries
-5. Darwin syscalls and Mach traps with byte-swapping of every structure
+5. The other Darwin syscalls (stat, ioctl, ...) and Mach traps, with
+   byte-swapping of every structure
 6. The commpage at 0xffff8000
 7. Signals, threads (per-thread cpu state, locked code cache)
 8. AltiVec on NEON (interpreted today)
@@ -40,4 +42,7 @@ multiple, string immediate), traps, LR/CTR/XER, icbi.
 - Self-modifying code is only noticed through icbi.
 - The code cache is mapped RWX. A Mach-O kernel that enforces code signing
   or W^X will need that relaxed (or an mprotect RW/RX scheme).
-- The test runner does no bounds checking on guest memory.
+- Syscall pointers are bounds-checked, translated loads and stores are not.
+- Guest programs open host files directly; do not run untrusted ones.
+- mmap copies file contents (no shared writable mappings) and ignores page
+  protections.

@@ -13,6 +13,7 @@ typedef struct ppc_cpu {
     uint32_t interrupt;         /* set through jit_interrupt() */
     uint8_t *mem;               /* host address of guest address 0 */
     uint32_t mem_size;          /* bounds for the fallback interpreter */
+    uint32_t image_end;         /* set by the loader */
     void *fallback;             /* its state: FPSCR, VRs, reservation */
 } ppc_cpu;
 

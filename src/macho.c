@@ -70,6 +70,7 @@ const char *macho_load(ppc_cpu *cpu, uint32_t mem_size, const uint8_t *file,
                     return "segment outside file";
                 memcpy(cpu->mem + addr, file + off, fsize);
                 memset(cpu->mem + addr + fsize, 0, vsize - fsize);
+                if (addr + vsize > cpu->image_end) cpu->image_end = addr + vsize;
             }
         }
         if (cmd == 5) {                         /* LC_UNIXTHREAD */
