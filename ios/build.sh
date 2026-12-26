@@ -3,6 +3,7 @@
 # Needs clang, llvm-nm, python3 and Apple's ld64 (from tpoechtrager/cctools-port):
 #   LD64=/path/to/ld sh ios/build.sh
 set -e
+export LC_ALL=C   # comm needs sorted input, and sort order depends on the locale
 cd "$(dirname "$0")/.."
 LD64=${LD64:-ld64}
 O=ios/out; rm -rf $O; mkdir -p $O
