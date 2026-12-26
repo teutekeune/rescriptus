@@ -1,5 +1,8 @@
 #ifndef SYSCALL_H
 #define SYSCALL_H
+
+/* Zeroed guest block that the thread-data fast traps return (see main.c). */
+#define GUEST_TLS 0x00FF0000u
 #include "ppc.h"
 
 /* image_end: first guest address above the loaded program. */

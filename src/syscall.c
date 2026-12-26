@@ -191,7 +191,7 @@ int darwin_syscall(ppc_cpu *c)
     case 47: ret = getgid(); break;                     /* getgid */
     case 0x7FF1:                                        /* PPC fast trap: li r0,0x7ff1; sc; blr */
         /* Fast traps return to sc+4 (the blr), not sc+8: no skip on success. */
-        r[3] = 0;                                       /* meaning unknown; 0 until a run shows otherwise */
+        r[3] = GUEST_TLS;                               /* guessed: per-thread data pointer, dyld reads it */
         return -1;
     default:
         fprintf(stderr, "unimplemented syscall %d at %08x\n", (int)r[0], c->pc - 4);

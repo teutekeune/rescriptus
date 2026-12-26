@@ -44,11 +44,19 @@ int main(int argc, char **argv)
             cp[i] = 0x7F; cp[i + 1] = 0xE0; cp[i + 2] = 0x00; cp[i + 3] = 0x08;
         }
     }
+    if (cpu.map) memset(guest_ptr(&cpu, GUEST_TLS), 0, 0x1000);
     darwin_init(MEM_SIZE, cpu.image_end, getenv("RC_ROOT"));
 
     for (;;) {
         int why = jit_run(&cpu);
         if (why == EXIT_INTERRUPT) continue;    /* nothing to deliver yet */
+        if (why == EXIT_TRAP && cpu.pc == 0xFFFF8580u) {
+            /* commpage entry dyld calls with ba; returns a per-thread data
+             * pointer in r3 (guessed, same as the 0x7ff1 fast trap). */
+            cpu.gpr[3] = GUEST_TLS;
+            cpu.pc = cpu.lr;
+            continue;
+        }
         if (why == EXIT_TRAP && cpu.pc == 0xFFFF8600u) {
             /* commpage memset, reached by dyld's zeroing call. Arguments are
              * dst (r3), byte (r4), length (r5); the result is r3, as memset
