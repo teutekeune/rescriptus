@@ -151,6 +151,9 @@ int darwin_syscall(ppc_cpu *c)
             for (uint32_t i = 0; i < words && guest_ok(c, msg + 24 + 4 * i, 4); i++)
                 fprintf(stderr, " %08x", be32(guest_ptr(c, msg + 24 + 4 * i)));
             fprintf(stderr, "\n  rcv_msg %08x rcv_size %u\n", r[10], r[6]);
+            /* nine arguments fit in r3..r11; the first stack parameter is at r1+24 */
+            fprintf(stderr, "  r9 %08x r10 %08x r11 %08x stack24 %08x\n", r[9], r[10], r[11],
+                    guest_ok(c, r[1] + 24, 4) ? be32(guest_ptr(c, r[1] + 24)) : 0);
         }
         r[3] = 0x10000003;                              /* MACH_SEND_INVALID_DEST, as before */
         return -1;
