@@ -181,7 +181,6 @@ int darwin_syscall(ppc_cpu *c)
         if (at < 0) { err = guest_errno(errno); break; }
         r[3] = (uint32_t)((uint64_t)at >> 32);
         r[4] = (uint32_t)at;
-        c->pc += 4;
         return -1;
     }
     case 20: ret = getpid(); break;                     /* getpid */
@@ -196,11 +195,7 @@ int darwin_syscall(ppc_cpu *c)
         fprintf(stderr, "unimplemented syscall %d at %08x\n", (int)r[0], c->pc - 4);
         return 4;
     }
-    if (err) {
-        r[3] = err;                                     /* no skip */
-    } else {
-        r[3] = (uint32_t)ret;
-        c->pc += 4;
-    }
+    /* translate.c already moved pc past the sc, so only the result is set here */
+    r[3] = err ? (uint32_t)err : (uint32_t)ret;
     return -1;
 }
