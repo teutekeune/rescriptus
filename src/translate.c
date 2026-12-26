@@ -5,30 +5,91 @@
 #define OFF(f)   ((int)offsetof(ppc_cpu, f))
 #define MAX_INSNS 64
 
-static void get(code_t c, int r, int g) { ldr_cpu(c, r, OFF(gpr) + 4*g); }
-static void put(code_t c, int r, int g) { str_cpu(c, r, OFF(gpr) + 4*g); }
+/* Write-back cache of guest GPRs in r7-r11, for the length of one block.
+ * Values are copied to and from scratch registers, so any entry may be evicted
+ * between two accesses. writeback() must come before every block exit and
+ * before any conditional branch inside a block. */
+#define NHOST 5
+#define HOST(k) (7 + (k))
+static struct { int g, dirty; unsigned used; } rc[NHOST];
+static unsigned rc_clock;
+
+static void rc_reset(void)
+{
+    for (int k = 0; k < NHOST; k++) { rc[k].g = -1; rc[k].dirty = 0; rc[k].used = 0; }
+}
+static void writeback(code_t c)
+{
+    for (int k = 0; k < NHOST; k++)
+        if (rc[k].dirty) {
+            str_cpu(c, HOST(k), OFF(gpr) + 4*rc[k].g);
+            rc[k].dirty = 0;
+        }
+}
+static int host_reg(code_t c, int g, int load)
+{
+    int k, victim = 0;
+    for (k = 0; k < NHOST; k++) {
+        if (rc[k].g == g) break;
+        if (rc[k].used < rc[victim].used) victim = k;
+    }
+    if (k == NHOST) {
+        k = victim;
+        if (rc[k].dirty) str_cpu(c, HOST(k), OFF(gpr) + 4*rc[k].g);
+        rc[k].g = g;
+        rc[k].dirty = 0;
+        if (load) ldr_cpu(c, HOST(k), OFF(gpr) + 4*g);
+    }
+    rc[k].used = ++rc_clock;
+    return HOST(k);
+}
+static void get(code_t c, int r, int g)
+{
+    int h = host_reg(c, g, 1);
+    OP(MOV, r, 0, h);
+}
+static void put(code_t c, int r, int g)
+{
+    int h = host_reg(c, g, 0);
+    OP(MOV, h, 0, r);
+    rc[h - HOST(0)].dirty = 1;
+}
 /* (rA|0): register 0 reads as zero in addressing and addi */
 static void get0(code_t c, int r, int g) { if (g) get(c, r, g); else movimm(c, r, 0); }
 
 /* leave the block; target pc is a constant, or in r6 when reg != 0 */
 static void leave(code_t c, uint32_t pc, int reg, int why, int backward)
 {
-    /* A constant-target exit can be chained. The slot starts as a branch to
-     * the next instruction; jit_run() later repoints it at the target block. */
-    if (!reg && why == EXIT_NEXT) {
-        /* Any cycle of direct branches has a backward edge, so only those
-         * need to look for an interrupt request before following the link. */
-        uint32_t *stop = NULL;
-        if (backward) {
+    uint32_t *stop = NULL, *site = NULL;
+    writeback(c);
+    if (why == EXIT_NEXT) {
+        /* Any cycle of direct branches has a backward edge, and an indirect
+         * one may close a cycle, so those look for an interrupt request. */
+        if (backward || reg) {
             ldr_cpu(c, R0, OFF(interrupt));
             dpi(c, AL, CMP, 1, 0, R0, 0);
             stop = branch_fwd(c);
         }
-        uint32_t *site = branch_fwd(c);
-        patch(site, site + 1, AL);
-        if (stop) patch(stop, site + 1, NE);
-        movimm(c, R0, (uint32_t)(uintptr_t)site);
-        str_cpu(c, R0, OFF(link_site));
+        if (!reg) {
+            /* The slot starts as a branch to the next instruction; jit_run()
+             * later repoints it at the target block. */
+            site = branch_fwd(c);
+            patch(site, site + 1, AL);
+        } else {
+            /* jump straight to the block if the target has been seen */
+            ubfx(c, R0, R6, 2, 10);
+            movimm(c, R1, (uint32_t)(uintptr_t)jit_jumps);
+            dp(c, AL, ADD, 0, R1, R1, R0, LSL, 3);
+            w(c, 0xE5912000);                   /* ldr r2, [r1] */
+            OPS(CMP, 0, R2, R6);
+            w(c, 0x05913004);                   /* ldreq r3, [r1, #4] */
+            w(c, 0x012FFF13);                   /* bxeq r3 */
+        }
+        if (stop) patch(stop, *c, NE);
+        if (site) {
+            movimm(c, R0, (uint32_t)(uintptr_t)site);
+            str_cpu(c, R0, OFF(link_site));
+        }
     }
     if (!reg) movimm(c, R6, pc);
     str_cpu(c, R6, OFF(pc));
@@ -76,7 +137,13 @@ static uint32_t h_sraw(int32_t s, uint32_t n, ppc_cpu *cpu)
     cpu->xer_ca = s < 0 && ((uint32_t)s & ((1u << n) - 1));
     return (uint32_t)(s >> n);
 }
-static void call(code_t c, uintptr_t fn) { movimm(c, IP, (uint32_t)fn); blx(c, IP); }
+static void call(code_t c, uintptr_t fn)
+{
+    writeback(c);
+    rc_reset();                     /* r9 does not survive calls on iOS */
+    movimm(c, IP, (uint32_t)fn);
+    blx(c, IP);
+}
 
 enum { M_W, M_B, M_H, M_HA, M_WR };         /* WR = byte-reversed word */
 
@@ -121,6 +188,7 @@ static void cond_branch(code_t c, uint32_t i, uint32_t pc, uint32_t target, int 
         dpi(c, AL, BIC, 0, R6, R6, 3);
     }
     if (link) { movimm(c, R0, pc + 4); str_cpu(c, R0, OFF(lr)); }
+    writeback(c);                           /* both paths leave from here */
     if (!(bo & 4)) {
         ldr_cpu(c, R0, OFF(ctr));
         dpi(c, AL, SUB, 1, R0, R0, 1);
@@ -144,6 +212,7 @@ static void trap(code_t c, int to, uint32_t pc)
 {
     static const int cond[5] = { HI, CC, EQ, GT, LT };  /* TO bits 1,2,4,8,16 */
     uint32_t *hit[5], *over;
+    writeback(c);
     OPS(CMP, 0, R0, R1);
     for (int k = 0; k < 5; k++)
         hit[k] = (to >> k & 1) ? branch_fwd(c) : NULL;
@@ -152,6 +221,153 @@ static void trap(code_t c, int to, uint32_t pc)
         if (hit[k]) patch(hit[k], *c, cond[k]);
     leave(c, pc, 0, EXIT_TRAP, 0);
     patch(over, *c, AL);
+}
+
+/* ---- floating point. Arithmetic does not update the guest's FPSCR status. */
+#define FPR(n) (OFF(fpr) + 8*(n))
+
+/* lfs/stfs are bit conversions in PowerPC, not rounding ones. */
+static uint64_t h_lfs(uint32_t word)
+{
+    uint64_t sign = (uint64_t)(word >> 31) << 63;
+    uint32_t exp = word >> 23 & 0xFF, frac = word & 0x7FFFFF;
+    int e = (int)exp - 127 + 1023;
+    if (exp == 255) e = 2047;
+    else if (!exp) {
+        if (!frac) return sign;
+        for (e = 897; !(frac & 0x800000); e--) frac <<= 1;
+        frac &= 0x7FFFFF;
+    }
+    return sign | (uint64_t)e << 52 | (uint64_t)frac << 29;
+}
+static uint32_t h_stfs(uint64_t d)
+{
+    uint32_t sign = (uint32_t)(d >> 32) & 0x80000000u, exp = d >> 52 & 0x7FF;
+    if (exp > 896 || !(d << 1))
+        return ((uint32_t)(d >> 32) & 0xC0000000u) | ((uint32_t)(d >> 29) & 0x3FFFFFFFu);
+    if (exp < 874) return sign;
+    return sign | (uint32_t)(((d & 0xFFFFFFFFFFFFFull) | 1ull << 52) >> (29 + 897 - exp));
+}
+
+/* A NaN result: PowerPC returns the first NaN operand (A before B), quieted,
+ * while VFP prefers a signalling one. Redo the choice the PowerPC way. */
+static void h_nan(ppc_cpu *cpu, int d, int a, int b)
+{
+    uint64_t x = cpu->fpr[a], y = cpu->fpr[b];
+    uint64_t r = (x << 1) > 0xFFE0000000000000ull ? x :
+                 (y << 1) > 0xFFE0000000000000ull ? y : 0x7FF8000000000000ull;
+    cpu->fpr[d] = r | 1ull << 51;
+}
+
+/* store d0 into fD, taking the helper path if it is a NaN */
+static void fp_result(code_t c, int d, int a, int b)
+{
+    uint32_t *nan, *done;
+    writeback(c);                   /* both paths then agree on memory */
+    w(c, VCMP_D01 & ~0xFu);         /* d0 with d0: unordered if NaN */
+    w(c, VMRS_APSR);
+    nan = branch_fwd(c);
+    vstr_cpu(c, 0, FPR(d));
+    done = branch_fwd(c);
+    patch(nan, *c, VS);
+    OP(MOV, R0, 0, CPU);
+    movimm(c, R1, d); movimm(c, R2, a); movimm(c, R3, b);
+    movimm(c, IP, (uint32_t)(uintptr_t)h_nan);
+    blx(c, IP);
+    for (int k = 0; k < NHOST; k++)         /* the call may have lost r9 */
+        if (rc[k].g >= 0) ldr_cpu(c, HOST(k), OFF(gpr) + 4*rc[k].g);
+    patch(done, *c, AL);
+}
+
+enum { F_D, F_S, F_IW };            /* double, single, integer word (stfiwx) */
+
+/* EA is in r0; r0 and r6 are clobbered */
+static void fmemop(code_t c, int kind, int store, int f)
+{
+    OP(MOV, R6, 0, R0);
+    if (!store) {
+        ldr_mem(c, R0, R6);
+        rev(c, R0, R0);
+        if (kind == F_D) {
+            str_cpu(c, R0, FPR(f) + 4);
+            dpi(c, AL, ADD, 0, R6, R6, 4);
+            ldr_mem(c, R0, R6);
+            rev(c, R0, R0);
+            str_cpu(c, R0, FPR(f));
+        } else {
+            call(c, (uintptr_t)h_lfs);
+            str_cpu(c, R0, FPR(f));
+            str_cpu(c, R1, FPR(f) + 4);
+        }
+        return;
+    }
+    if (kind == F_S) {
+        ldr_cpu(c, R0, FPR(f));
+        ldr_cpu(c, R1, FPR(f) + 4);
+        call(c, (uintptr_t)h_stfs);
+    } else {
+        ldr_cpu(c, R0, FPR(f) + (kind == F_D ? 4 : 0));
+    }
+    rev(c, R0, R0);
+    str_mem(c, R0, R6);
+    if (kind == F_D) {
+        dpi(c, AL, ADD, 0, R6, R6, 4);
+        ldr_cpu(c, R0, FPR(f));
+        rev(c, R0, R0);
+        str_mem(c, R0, R6);
+    }
+}
+
+/* opcode 63, double precision. Returns 0 if left to the interpreter. */
+static int op63(code_t c, uint32_t i)
+{
+    int d = i>>21 & 31, a = i>>16 & 31, b = i>>11 & 31, fc = i>>6 & 31;
+    int xo = i>>1 & 0x3FF, xo5 = xo & 31;
+
+    if (i & 1) return 0;                    /* record forms set CR1 */
+    if (xo5 == 18 || xo5 == 20 || xo5 == 21 || xo5 == 25) {
+        vldr_cpu(c, 0, FPR(a));
+        vldr_cpu(c, 1, FPR(xo5 == 25 ? fc : b));
+        w(c, xo5 == 18 ? VDIV_D01 : xo5 == 20 ? VSUB_D01 :
+             xo5 == 21 ? VADD_D01 : VMUL_D01);
+        fp_result(c, d, a, xo5 == 25 ? fc : b);
+        return 1;
+    }
+    switch (xo) {
+    case 72: case 40: case 264:             /* fmr, fneg, fabs: bits only */
+        ldr_cpu(c, R0, FPR(b));
+        ldr_cpu(c, R1, FPR(b) + 4);
+        if (xo == 40)  dpi(c, AL, EOR, 0, R1, R1, 0x102);   /* 0x80000000 */
+        if (xo == 264) dpi(c, AL, BIC, 0, R1, R1, 0x102);
+        str_cpu(c, R0, FPR(d));
+        str_cpu(c, R1, FPR(d) + 4);
+        return 1;
+    case 0:                                 /* fcmpu */
+        vldr_cpu(c, 0, FPR(a));
+        vldr_cpu(c, 1, FPR(b));
+        w(c, VCMP_D01);
+        w(c, VMRS_APSR);
+        dpi(c, AL, MOV, 0, R2, 0, 4);       /* greater */
+        dpi(c, MI, MOV, 0, R2, 0, 8);
+        dpi(c, EQ, MOV, 0, R2, 0, 2);
+        dpi(c, VS, MOV, 0, R2, 0, 1);       /* unordered */
+        ldr_cpu(c, R3, OFF(cr));
+        bfi(c, R3, R2, (7 - (d >> 2))*4, 4);
+        str_cpu(c, R3, OFF(cr));
+        return 1;
+    case 15:                                /* fctiwz */
+        vldr_cpu(c, 0, FPR(b));
+        w(c, VCMP_D01 & ~0xFu);             /* d0 with d0: unordered if NaN */
+        w(c, VMRS_APSR);
+        w(c, VCVTZ_S0);
+        w(c, VMOV_R0S0);
+        dpi(c, VS, MOV, 0, R0, 0, 0x102);   /* NaN gives 0x80000000 */
+        str_cpu(c, R0, FPR(d));
+        movimm(c, R0, 0xFFF80000u);
+        str_cpu(c, R0, FPR(d) + 4);
+        return 1;
+    }
+    return 0;
 }
 
 /* opcode 31. Returns 0 if unsupported. */
@@ -299,6 +515,16 @@ static int op31(code_t c, uint32_t i)
         return 1;
     }
 
+    case 535: case 567: case 599: case 631:     /* lfs(u)x, lfd(u)x */
+    case 663: case 695: case 727: case 759:     /* stfs(u)x, stfd(u)x */
+    case 983: {                                 /* stfiwx */
+        int kind = xo == 983 ? F_IW : (xo & 64) ? F_D : F_S;
+        get0(c, R0, a); get(c, R1, b); OP(ADD, R0, R0, R1);
+        if (xo != 983 && (xo & 32)) put(c, R0, a);
+        fmemop(c, kind, xo >= 663, d);
+        return 1;
+    }
+
     default: {                              /* indexed loads and stores */
         int kind, store, update = 0;
         switch (xo) {
@@ -333,6 +559,7 @@ to_ra:
 uint32_t *jit_translate(uint32_t *out, const ppc_cpu *cpu, uint32_t pc)
 {
     code_t c = &out;
+    rc_reset();
 
     for (int n = 0; n < MAX_INSNS; n++, pc += 4) {
         uint32_t i = be32(cpu->mem + pc);
@@ -388,6 +615,15 @@ uint32_t *jit_translate(uint32_t *out, const ppc_cpu *cpu, uint32_t pc)
             if (op & 1) put(c, R0, a);
             break;
         }
+        case 48: case 49: case 50: case 51:     /* lfs, lfd and updates */
+        case 52: case 53: case 54: case 55:     /* stfs, stfd and updates */
+            get0(c, R0, a); movimm(c, R1, (uint32_t)simm); OP(ADD, R0, R0, R1);
+            if (op & 1) put(c, R0, a);
+            fmemop(c, (op & 2) ? F_D : F_S, op >= 52, d);
+            break;
+        case 63:
+            if (!op63(c, i)) goto illegal;
+            break;
         case 46: case 47:                   /* lmw, stmw */
             get0(c, R0, a); movimm(c, R1, (uint32_t)simm); OP(ADD, R0, R0, R1);
             for (int r = d; r < 32; r++) {

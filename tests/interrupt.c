@@ -30,7 +30,10 @@ int main(void)
                                    0x4B,0xFF,0xFF,0xF8 };
     if (jit_init(1u << 20)) return 2;
     signal(SIGALRM, on_alarm);
-    if (!stops(one) || !stops(two)) { puts("interrupt: FAIL"); return 1; }
+    /* li 4,0 ; mtctr 4 ; addi 3,3,1 ; bctr   (an indirect loop) */
+    static const uint8_t ind[] = { 0x38,0x80,0x00,0x08, 0x7C,0x89,0x03,0xA6,
+                                   0x38,0x63,0x00,0x01, 0x4E,0x80,0x04,0x20 };
+    if (!stops(one) || !stops(two) || !stops(ind)) { puts("interrupt: FAIL"); return 1; }
     puts("interrupt: ok");
     return 0;
 }

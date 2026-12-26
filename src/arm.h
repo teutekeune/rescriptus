@@ -57,6 +57,21 @@ static inline void bfi(code_t c, int rd, int rn, int lsb, int width)
 { w(c, 0xE7C00010 | (lsb+width-1)<<16 | rd<<12 | lsb<<7 | rn); }
 static inline void blx(code_t c, int rm) { w(c, 0xE12FFF30 | rm); }
 
+static inline void ubfx(code_t c, int rd, int rn, int lsb, int width)
+{ w(c, 0xE7E00050 | (width-1)<<16 | rd<<12 | lsb<<7 | rn); }
+
+/* VFP, double registers. off is a byte offset from CPU, at most 1020. */
+static inline void vldr_cpu(code_t c, int d, int off) { w(c, 0xED900B00 | CPU<<16 | d<<12 | off/4); }
+static inline void vstr_cpu(code_t c, int d, int off) { w(c, 0xED800B00 | CPU<<16 | d<<12 | off/4); }
+#define VADD_D01  0xEE300B01u   /* d0 = d0 + d1 */
+#define VSUB_D01  0xEE300B41u
+#define VMUL_D01  0xEE200B01u
+#define VDIV_D01  0xEE800B01u
+#define VCMP_D01  0xEEB40B41u
+#define VMRS_APSR 0xEEF1FA10u   /* FP flags -> ARM flags */
+#define VCVTZ_S0  0xEEBD0BC0u   /* s0 = (int32) d0, toward zero */
+#define VMOV_R0S0 0xEE100A10u
+
 /* forward branch: emit a placeholder, patch once the target is known */
 static inline uint32_t *branch_fwd(code_t c) { uint32_t *p = *c; w(c, 0); return p; }
 static inline void patch(uint32_t *at, uint32_t *target, int cond)

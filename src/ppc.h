@@ -13,6 +13,10 @@ void     jit_flush(void);
 int      jit_run(ppc_cpu *cpu);
 /* Ask jit_run() to return EXIT_INTERRUPT with a consistent cpu state. Safe to
  * call from a signal handler or another thread. */
+/* Targets of blr/bctr, looked up by generated code without leaving it. */
+#define JUMP_SLOTS 1024
+extern struct jit_jump { uint32_t pc; uint32_t *code; } jit_jumps[JUMP_SLOTS];
+
 static inline void jit_interrupt(ppc_cpu *cpu)
 {
     __atomic_store_n(&cpu->interrupt, 1, __ATOMIC_RELEASE);

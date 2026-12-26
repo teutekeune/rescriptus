@@ -57,7 +57,8 @@ static uint32_t host_keep_denormals(void)
 {
     uint32_t old;
     __asm__ volatile("vmrs %0, fpscr" : "=r"(old));
-    __asm__ volatile("vmsr fpscr, %0" :: "r"(old & ~(1u << 24)));
+    /* also round to nearest: the interpreter applies the guest's mode itself */
+    __asm__ volatile("vmsr fpscr, %0" :: "r"(old & ~(1u << 24 | 3u << 22)));
     return old;
 }
 
@@ -71,6 +72,7 @@ int fallback_step(ppc_cpu *g)
     }
     guest = g;
     memcpy(c->gpr, g->gpr, sizeof c->gpr);
+    memcpy(c->fpr, g->fpr, sizeof c->fpr);
     c->pc = g->pc; c->lr = g->lr; c->ctr = g->ctr;
     for (int f = 0; f < 8; f++) cr_set_field(c, f, g->cr >> (28 - 4 * f) & 15);
     c->so = g->xer_so; c->ca = g->xer_ca; c->ov = g->xer_ov; c->xer_bc = g->xer_bc;
@@ -81,6 +83,8 @@ int fallback_step(ppc_cpu *g)
     if (failed)
         return -1;                              /* guest state left as it was */
     memcpy(g->gpr, c->gpr, sizeof c->gpr);
+    memcpy(g->fpr, c->fpr, sizeof c->fpr);
+    g->fp_rn = c->fpscr & 3;
     g->pc = c->pc; g->lr = c->lr; g->ctr = c->ctr; g->cr = cr_get(c);
     g->xer_so = c->so; g->xer_ca = c->ca; g->xer_ov = c->ov; g->xer_bc = c->xer_bc;
     return 0;

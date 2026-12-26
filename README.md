@@ -22,18 +22,20 @@ multiple, string immediate), traps, LR/CTR/XER, icbi.
 ## Missing, roughly in the order Mac OS X userspace will need it
 1. Native atomics (lwarx/stwcx. are interpreted and only safe with one thread)
 2. mftb, mfspr VRSAVE, dcbz (32 bytes on the CPUs OS X expects), lswx/stswx
-3. Native FPU translation (interpreted today, so slow)
+3. FPU: single-precision and fused arithmetic are still interpreted
 4. Dynamic Mach-O: dyld and shared libraries
 5. Darwin syscalls and Mach traps with byte-swapping of every structure
 6. The commpage at 0xffff8000
 7. Signals, threads (per-thread cpu state, locked code cache)
 8. AltiVec on NEON (interpreted today)
-9. Speed: register caching, lazy CR, chaining of blr/bctr
+9. Speed: cache CR and FPRs in registers, better use of cached GPRs
 
 ## Known limits
 - jit_interrupt() stops guest code at the next backward or indirect branch.
   Guest signal delivery and thread scheduling are not built on it yet, and
   the block table and code cache are still not thread safe.
+- Translated FP arithmetic and compares do not update the FPSCR status bits,
+  and NaN selection can differ when one operand is a signalling NaN.
 - The block table is direct mapped; collisions retranslate until a flush.
 - Self-modifying code is only noticed through icbi.
 - The code cache is mapped RWX. A Mach-O kernel that enforces code signing

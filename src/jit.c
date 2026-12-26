@@ -17,10 +17,13 @@ static struct { uint32_t pc; uint32_t *code; } map[SLOTS];
 static uint8_t *cache, *top, *end;
 static unsigned generation;         /* bumped by every flush */
 static int (*enter)(ppc_cpu *, uint8_t *mem, void *code);
+struct jit_jump jit_jumps[JUMP_SLOTS];
 
 void jit_flush(void)
 {
     memset(map, 0, sizeof map);
+    for (int i = 0; i < JUMP_SLOTS; i++)
+        jit_jumps[i].pc = 1;                /* never an instruction address */
     top = cache + 16;               /* keep the trampoline */
     generation++;
 }
@@ -65,7 +68,23 @@ static uint32_t *lookup(const ppc_cpu *cpu, uint32_t pc)
     return start;
 }
 
-int jit_run(ppc_cpu *cpu)
+/* Translated FP code needs denormals (FZ and default-NaN off) and the guest's
+ * rounding mode. Returns the previous FPSCR. */
+static uint32_t fp_enter(uint32_t rn)
+{
+    static const uint8_t mode[4] = { 0, 3, 1, 2 };     /* PPC RN -> ARM RMode */
+    uint32_t old;
+    __asm__ volatile("vmrs %0, fpscr" : "=r"(old));
+    uint32_t want = (old & ~(3u << 22 | 3u << 24)) | (uint32_t)mode[rn & 3] << 22;
+    __asm__ volatile("vmsr fpscr, %0" :: "r"(want));
+    return old;
+}
+static void fp_leave(uint32_t old)
+{
+    __asm__ volatile("vmsr fpscr, %0" :: "r"(old));
+}
+
+static int run(ppc_cpu *cpu)
 {
     uint32_t *code = lookup(cpu, cpu->pc);
     for (;;) {
@@ -76,10 +95,16 @@ int jit_run(ppc_cpu *cpu)
         if (why == EXIT_ICBI) jit_flush();          /* drops all links too */
         else if (why == EXIT_ILLEGAL) {             /* not translated */
             if (fallback_step(cpu)) return why;
+            fp_enter(cpu->fp_rn);                   /* it may have changed */
         } else if (why != EXIT_NEXT) return why;
 
         unsigned before = generation;
         code = lookup(cpu, cpu->pc);
+        if (why == EXIT_NEXT) {
+            struct jit_jump *j = &jit_jumps[(cpu->pc >> 2) & (JUMP_SLOTS - 1)];
+            j->pc = cpu->pc;
+            j->code = code;
+        }
         /* if lookup() flushed, the slot we would patch no longer exists */
         if (why == EXIT_NEXT && cpu->link_site && generation == before) {
             uint32_t *site = (uint32_t *)(uintptr_t)cpu->link_site;
@@ -87,4 +112,12 @@ int jit_run(ppc_cpu *cpu)
             FLUSH_ICACHE(site, 4);
         }
     }
+}
+
+int jit_run(ppc_cpu *cpu)
+{
+    uint32_t host = fp_enter(cpu->fp_rn);
+    int why = run(cpu);
+    fp_leave(host);
+    return why;
 }

@@ -27,7 +27,7 @@ FR = lambda: random.randint(1, 10)
 for n in range(600):
     d, a, b = R(), R(), R()
     dot = random.choice(["", "."])
-    k = random.randrange(16)
+    k = random.randrange(19)
     if k == 0:
         op = random.choice("add addc adde subf subfc subfe mullw mulhw mulhwu and andc or orc nor xor nand eqv slw srw sraw".split())
         print(f" {op}{dot} {d},{a},{b}")
@@ -82,6 +82,23 @@ for n in range(600):
         print(f" mcrf {F()},{F()}\n mfxer {b}")
         if random.random() < 0.3:
             print(f" dcbz 0,27")
+    elif k == 16:                       # FP memory forms and conversions
+        o = 8 * random.randrange(2, 28)
+        x, y = FR(), FR()
+        print(f" addi 27,31,{o}\n li 26,{8*random.randrange(-2, 3)}")
+        op = random.choice("lfsx lfdx stfsx stfdx lfsux lfdux stfsux stfdux".split())
+        print(f" {op} {x},27,26\n {random.choice(['lfsu','lfdu','stfsu','stfdu'])} {y},8(27)")
+        print(f" subf 26,31,27")
+    elif k == 17:                       # indirect calls, repeated
+        print(f" lis 28,5f@ha\n addi 28,28,5f@l\n li 27,{random.randrange(2,9)}")
+        print(f"6: mtctr 28\n bctrl\n addic. 27,27,-1\n bne 6b\n b 7f")
+        print(f"5: add {d},{d},{a}\n mflr 29\n blr\n7:")
+    elif k == 18:                       # non-default rounding modes
+        x, y, z = FR(), FR(), FR()
+        print(f" mtfsfi 7,{random.randrange(4)}")
+        print(f" {random.choice(['fadd','fsub','fmul','fdiv'])} {x},{y},{z}")
+        print(f" fctiwz {y},{x}\n addi 27,31,{4*random.randrange(60)}\n stfiwx {y},0,27")
+        print(f" lfd {y},{8*random.randrange(30)}(31)\n mtfsfi 7,0")
     elif k == 12:
         nb, r = random.randint(1, 32), random.randint(14, 18)
         print(f" addi 27,31,{random.randrange(200)}\n {random.choice(['lswi','stswi'])} {r},27,{nb}")
@@ -108,7 +125,7 @@ for _ in range(102): print(f" .long {random.getrandbits(32)}")
 print("fin:")
 import struct
 for _ in range(10):
-    v = random.choice([0.0, -0.0, 1.0, -1.5, 1e300, 1e-310, float("inf"), float("nan"),
+    v = random.choice([1e-40, -3e-45, 3.5e38, 1e-46, 16777217.0, 0.0, -0.0, 1.0, -1.5, 1e300, 1e-310, float("inf"), float("nan"),
                        2147483648.5, random.uniform(-1e6, 1e6), random.random()])
     hi, lo = struct.unpack(">II", struct.pack(">d", v))
     print(f" .long {hi},{lo}")
