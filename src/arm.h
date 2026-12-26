@@ -35,13 +35,21 @@ static inline void movimm(code_t c, int rd, uint32_t v)
 static inline void ldr_cpu(code_t c, int rt, int off) { w(c, 0xE5900000 | CPU<<16 | rt<<12 | off); }
 static inline void str_cpu(code_t c, int rt, int off) { w(c, 0xE5800000 | CPU<<16 | rt<<12 | off); }
 
-/* rt <-> [MEM, rm] */
-static inline void ldr_mem(code_t c, int rt, int rm)  { w(c, 0xE7900000 | MEM<<16 | rt<<12 | rm); }
-static inline void str_mem(code_t c, int rt, int rm)  { w(c, 0xE7800000 | MEM<<16 | rt<<12 | rm); }
-static inline void ldrb_mem(code_t c, int rt, int rm) { w(c, 0xE7D00000 | MEM<<16 | rt<<12 | rm); }
-static inline void strb_mem(code_t c, int rt, int rm) { w(c, 0xE7C00000 | MEM<<16 | rt<<12 | rm); }
-static inline void ldrh_mem(code_t c, int rt, int rm) { w(c, 0xE19000B0 | MEM<<16 | rt<<12 | rm); }
-static inline void strh_mem(code_t c, int rt, int rm) { w(c, 0xE18000B0 | MEM<<16 | rt<<12 | rm); }
+/* Guest access. MEM points to a table with one entry per guest MiB holding
+ * host - guest, so: ip = table[rm >> 20], then access [ip, rm]. */
+static inline void xlat(code_t c, int rm)
+{
+    w(c, 0xE7EB0A50 | IP<<12 | rm);             /* ubfx ip, rm, #20, #12 */
+    w(c, 0xE7900100 | MEM<<16 | IP<<12 | IP);   /* ldr ip, [MEM, ip, lsl #2] */
+}
+static inline void mem_op(code_t c, uint32_t op, int rt, int rm)
+{ xlat(c, rm); w(c, op | IP<<16 | rt<<12 | rm); }
+static inline void ldr_mem(code_t c, int rt, int rm)  { mem_op(c, 0xE7900000, rt, rm); }
+static inline void str_mem(code_t c, int rt, int rm)  { mem_op(c, 0xE7800000, rt, rm); }
+static inline void ldrb_mem(code_t c, int rt, int rm) { mem_op(c, 0xE7D00000, rt, rm); }
+static inline void strb_mem(code_t c, int rt, int rm) { mem_op(c, 0xE7C00000, rt, rm); }
+static inline void ldrh_mem(code_t c, int rt, int rm) { mem_op(c, 0xE19000B0, rt, rm); }
+static inline void strh_mem(code_t c, int rt, int rm) { mem_op(c, 0xE18000B0, rt, rm); }
 
 static inline void rev(code_t c, int rd, int rm)   { w(c, 0xE6BF0F30 | rd<<12 | rm); }
 static inline void rev16(code_t c, int rd, int rm) { w(c, 0xE6BF0FB0 | rd<<12 | rm); }

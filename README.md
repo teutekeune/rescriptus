@@ -14,6 +14,7 @@
 - src/macho.c      static Mach-O loader (thin and fat)
 - src/main.c       runner
 - src/syscall.c    exit, read, write, open, close, lseek, mmap, munmap
+- src/gmem.c       sparse guest address space
 
 ## Works
 Integer arithmetic, logic, shifts/rotates, compares, CR logic, carry,
@@ -24,7 +25,8 @@ multiple, string immediate), traps, LR/CTR/XER, icbi.
 1. Native atomics (lwarx/stwcx. are interpreted and only safe with one thread)
 2. mftb, mfspr VRSAVE, dcbz (32 bytes on the CPUs OS X expects), lswx/stswx
 3. FPU: single-precision and fused arithmetic are still interpreted
-4. Dynamic Mach-O: dyld and shared libraries
+4. Dynamic Mach-O: Tiger dyld starts (RC_ROOT=tree ppcrun program) but needs
+   the commpage and many more syscalls and Mach traps
 5. The other Darwin syscalls (stat, ioctl, ...) and Mach traps, with
    byte-swapping of every structure
 6. The commpage at 0xffff8000

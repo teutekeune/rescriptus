@@ -12,7 +12,7 @@ static const ppc_cpu *guest;
 
 static uint8_t *at(uint32_t ea, uint32_t n)
 {
-    return n <= guest->mem_size && ea <= guest->mem_size - n ? guest->mem + ea : NULL;
+    return guest_ok(guest, ea, n) ? guest_ptr(guest, ea) : NULL;
 }
 int ppc_ld(CPU *c, uint32_t ea, int n, uint64_t *v)
 {

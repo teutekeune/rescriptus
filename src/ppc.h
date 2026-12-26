@@ -23,10 +23,11 @@ static inline void jit_interrupt(ppc_cpu *cpu)
 }
 uint32_t *jit_translate(uint32_t *out, const ppc_cpu *cpu, uint32_t pc);
 
-/* Loads a static PowerPC Mach-O (thin or fat) into cpu->mem and sets pc and the
- * stack. Returns NULL on success, otherwise the reason it was rejected. */
-const char *macho_load(ppc_cpu *cpu, uint32_t mem_size, const uint8_t *file,
-                       size_t len, int argc, char **argv);
+/* Loads a PowerPC Mach-O executable (thin or fat) and sets up pc and the stack.
+ * Dynamic ones need cpu->map and root, a directory holding usr/lib/dyld.
+ * Returns NULL on success, otherwise the reason it was rejected. */
+const char *macho_load(ppc_cpu *cpu, const uint8_t *file, size_t len,
+                       const char *root, int argc, char **argv);
 
 static inline uint32_t be32(const uint8_t *p)
 {

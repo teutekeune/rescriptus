@@ -84,14 +84,21 @@ static void fp_leave(uint32_t old)
     __asm__ volatile("vmsr fpscr, %0" :: "r"(old));
 }
 
+static uint32_t flat_map[4096];
+
 static int run(ppc_cpu *cpu)
 {
+    uint32_t *map = cpu->map;
+    if (!map) {                     /* one block: every MiB has the same offset */
+        for (int i = 0; i < 4096; i++) flat_map[i] = (uint32_t)(uintptr_t)cpu->mem;
+        map = flat_map;
+    }
     uint32_t *code = lookup(cpu, cpu->pc);
     for (;;) {
         if (__atomic_exchange_n(&cpu->interrupt, 0, __ATOMIC_ACQUIRE))
             return EXIT_INTERRUPT;
         cpu->link_site = 0;
-        int why = enter(cpu, cpu->mem, code);
+        int why = enter(cpu, (uint8_t *)map, code);
         if (why == EXIT_ICBI) jit_flush();          /* drops all links too */
         else if (why == EXIT_ILLEGAL) {             /* not translated */
             if (fallback_step(cpu)) return why;

@@ -575,7 +575,7 @@ uint32_t *jit_translate(uint32_t *out, const ppc_cpu *cpu, uint32_t pc)
     fl_field = -1;
 
     for (int n = 0; n < MAX_INSNS; n++, pc += 4) {
-        uint32_t i = be32(cpu->mem + pc);
+        uint32_t i = be32(guest_ptr(cpu, pc));
         int op = i >> 26, d = i>>21 & 31, a = i>>16 & 31;
         int32_t simm = (int16_t)i;
         uint32_t uimm = i & 0xFFFF;

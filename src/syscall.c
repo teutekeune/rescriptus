@@ -10,6 +10,8 @@
 #include <string.h>
 #include <sys/types.h>
 #include <unistd.h>
+#include <stdlib.h>
+#include "gmem.h"
 #include "syscall.h"
 
 #define PAGE  4096u
@@ -23,9 +25,11 @@ enum { D_MAP_SHARED = 1, D_MAP_FIXED = 0x10, D_MAP_ANON = 0x1000, D_PROT_WRITE =
 
 static uint8_t used[PAGES];
 static uint32_t arena_lo, arena_hi;
+static const char *root;
 
-void darwin_init(uint32_t mem_size, uint32_t image_end)
+void darwin_init(uint32_t mem_size, uint32_t image_end, const char *dir)
 {
+    root = dir;
     uint32_t floor = 16u << 20;
     if (image_end > floor) floor = image_end;
     arena_lo = (floor + PAGE - 1) / PAGE;
@@ -52,8 +56,17 @@ static int guest_errno(int e)
 #endif
 }
 
-static int in_guest(const ppc_cpu *c, uint32_t at, uint32_t n)
-{ return n <= c->mem_size && at <= c->mem_size - n; }
+/* absolute guest paths are looked up under RC_ROOT first */
+static const char *host_path(const char *p)
+{
+    static char buf[1024];
+    if (root && p[0] == '/' && strlen(root) + strlen(p) < sizeof buf) {
+        strcpy(buf, root);
+        strcat(buf, p);
+        if (!access(buf, F_OK)) return buf;
+    }
+    return p;
+}
 
 static int open_flags(uint32_t f)
 {
@@ -79,7 +92,9 @@ static int do_mmap(ppc_cpu *c, uint32_t *out)
         return D_ENOTSUP;
     uint32_t n = (len + PAGE - 1) / PAGE, first;
     if (flags & D_MAP_FIXED) {
-        if ((addr & (PAGE - 1)) || !addr || !in_guest(c, addr, n * PAGE)) return D_EINVAL;
+        if ((addr & (PAGE - 1)) || !addr) return D_EINVAL;
+        if (c->map && gmem_map(c, addr, n * PAGE)) return D_ENOMEM;
+        if (!guest_ok(c, addr, n * PAGE)) return D_EINVAL;
         first = addr / PAGE;
     } else {
         uint32_t run = 0, p;
@@ -88,7 +103,7 @@ static int do_mmap(ppc_cpu *c, uint32_t *out)
         if (run < n) return D_ENOMEM;
         first = p - n;
     }
-    uint8_t *dst = c->mem + first * PAGE;
+    uint8_t *dst = guest_ptr(c, first * PAGE);
     if (!(flags & D_MAP_ANON)) {
         if (fcntl(fd, F_GETFL) < 0) return D_EBADF;
         memset(dst, 0, n * PAGE);
@@ -101,7 +116,8 @@ static int do_mmap(ppc_cpu *c, uint32_t *out)
     } else {
         memset(dst, 0, n * PAGE);
     }
-    memset(used + first, 1, n);
+    for (uint32_t p = first; p < first + n && p < PAGES; p++)
+        used[p] = 1;                        /* only the low arena is tracked */
     jit_flush();                            /* code may have been replaced */
     *out = first * PAGE;
     return 0;
@@ -113,22 +129,31 @@ int darwin_syscall(ppc_cpu *c)
     int err = 0;
     int64_t ret = 0;
 
+    /* Mach traps have negative numbers and return to the next instruction.
+     * Port names are made up: nothing can be sent to them yet. */
+    switch ((int32_t)r[0]) {
+    case -26: r[3] = 0x103; return -1;                  /* mach_reply_port */
+    case -27: r[3] = 0x203; return -1;                  /* thread_self_trap */
+    case -28: r[3] = 0x303; return -1;                  /* task_self_trap */
+    case -29: r[3] = 0x403; return -1;                  /* host_self_trap */
+    }
+
     switch (r[0]) {
     case 1:                                             /* exit */
         return (int)r[3];
     case 3: case 4: {                                   /* read, write */
-        if (!in_guest(c, r[4], r[5])) { err = D_EFAULT; break; }
-        ssize_t n = r[0] == 3 ? read(r[3], c->mem + r[4], r[5])
-                              : write(r[3], c->mem + r[4], r[5]);
+        if (!guest_ok(c, r[4], r[5])) { err = D_EFAULT; break; }
+        ssize_t n = r[0] == 3 ? read(r[3], guest_ptr(c, r[4]), r[5])
+                              : write(r[3], guest_ptr(c, r[4]), r[5]);
         if (n < 0) err = guest_errno(errno); else ret = n;
         break;
     }
     case 5: {                                           /* open */
-        if (r[3] >= c->mem_size || !memchr(c->mem + r[3], 0, c->mem_size - r[3])) {
-            err = D_EFAULT;
-            break;
-        }
-        int fd = open((const char *)c->mem + r[3], open_flags(r[4]), r[5] & 07777);
+        uint32_t n = 0;                         /* find the NUL, byte by byte */
+        while (n < 1023 && guest_ok(c, r[3] + n, 1) && *guest_ptr(c, r[3] + n)) n++;
+        if (!guest_ok(c, r[3], n + 1) || *guest_ptr(c, r[3] + n)) { err = D_EFAULT; break; }
+        int fd = open(host_path((const char *)guest_ptr(c, r[3])), open_flags(r[4]),
+                      r[5] & 07777);
         if (fd < 0) err = guest_errno(errno); else ret = fd;
         break;
     }
@@ -137,7 +162,7 @@ int darwin_syscall(ppc_cpu *c)
         break;
     case 73: {                                          /* munmap */
         uint32_t len = r[4];
-        if ((r[3] & (PAGE - 1)) || !len || !in_guest(c, r[3], len)) { err = D_EINVAL; break; }
+        if ((r[3] & (PAGE - 1)) || !len || !guest_ok(c, r[3], len)) { err = D_EINVAL; break; }
         for (uint32_t p = r[3] / PAGE; p <= (r[3] + len - 1) / PAGE && p < PAGES; p++)
             used[p] = 0;
         jit_flush();

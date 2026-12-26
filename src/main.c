@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "syscall.h"
+#include "gmem.h"
 
 #define MEM_SIZE (64u << 20)
 #define LOAD_AT  0x100000u
@@ -22,7 +23,9 @@ int main(int argc, char **argv)
     fclose(f);
     if (!len || !complete) { fprintf(stderr, "empty or too large\n"); return 2; }
     if (len >= 4 && (be32(file) == 0xFEEDFACE || be32(file) == 0xCAFEBABE)) {
-        const char *why = macho_load(&cpu, MEM_SIZE, file, len, argc - 1, argv + 1);
+        const char *root = getenv("RC_ROOT");
+        if (root && gmem_init(&cpu, cpu.mem, MEM_SIZE)) { perror("init"); return 2; }
+        const char *why = macho_load(&cpu, file, len, root, argc - 1, argv + 1);
         if (why) { fprintf(stderr, "%s: %s\n", argv[1], why); return 2; }
     } else {                                    /* flat image for the tests */
         if (len > MEM_SIZE - LOAD_AT - 0x10000) { fprintf(stderr, "too large\n"); return 2; }
@@ -32,7 +35,9 @@ int main(int argc, char **argv)
         cpu.image_end = LOAD_AT + len;
     }
 
-    darwin_init(MEM_SIZE, cpu.image_end);
+    /* the commpage: not written yet, so reaching it stops with its address */
+    if (cpu.map) gmem_map(&cpu, 0xFFFF8000u, 0x8000);
+    darwin_init(MEM_SIZE, cpu.image_end, getenv("RC_ROOT"));
 
     for (;;) {
         int why = jit_run(&cpu);
@@ -40,7 +45,7 @@ int main(int argc, char **argv)
         if (why != EXIT_SYSCALL) {
             fprintf(stderr, "%s %08x at %08x\n",
                     why == EXIT_TRAP ? "trap" : "unsupported instruction",
-                    be32(cpu.mem + cpu.pc), cpu.pc);
+                    guest_ok(&cpu, cpu.pc, 4) ? be32(guest_ptr(&cpu, cpu.pc)) : 0, cpu.pc);
             return 3;
         }
         int status = darwin_syscall(&cpu);
