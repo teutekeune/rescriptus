@@ -136,7 +136,20 @@ int darwin_syscall(ppc_cpu *c)
     case -27: r[3] = 0x203; return -1;                  /* thread_self_trap */
     case -28: r[3] = 0x303; return -1;                  /* task_self_trap */
     case -29: r[3] = 0x403; return -1;                  /* host_self_trap */
-    case -31: r[3] = 0x10000003; return -1;             /* mach_msg_overwrite_trap: MACH_SEND_INVALID_DEST, no port yet */
+    case -31: {                                         /* mach_msg_overwrite_trap: log the request, then fail it */
+        uint32_t msg = r[3];
+        fprintf(stderr, "mach_msg %08x option %x send %u rcv %u rcv_name %x timeout %u\n",
+                msg, r[4], r[5], r[6], r[7], r[8]);
+        if (guest_ok(c, msg, 40)) {
+            const uint8_t *h = guest_ptr(c, msg);   /* header: bits, size, remote, local, reserved, id */
+            fprintf(stderr, "  bits %08x size %u remote %08x local %08x id %d\n",
+                    be32(h), be32(h + 4), be32(h + 8), be32(h + 12), (int)be32(h + 20));
+            fprintf(stderr, "  body %08x %08x %08x %08x\n",
+                    be32(h + 24), be32(h + 28), be32(h + 32), be32(h + 36));
+        }
+        r[3] = 0x10000003;                              /* MACH_SEND_INVALID_DEST, as before */
+        return -1;
+    }
     }
 
     switch (r[0]) {
