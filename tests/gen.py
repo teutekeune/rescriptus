@@ -27,7 +27,7 @@ FR = lambda: random.randint(1, 10)
 for n in range(600):
     d, a, b = R(), R(), R()
     dot = random.choice(["", "."])
-    k = random.randrange(19)
+    k = random.randrange(20)
     if k == 0:
         op = random.choice("add addc adde subf subfc subfe mullw mulhw mulhwu and andc or orc nor xor nand eqv slw srw sraw".split())
         print(f" {op}{dot} {d},{a},{b}")
@@ -99,6 +99,19 @@ for n in range(600):
         print(f" {random.choice(['fadd','fsub','fmul','fdiv'])} {x},{y},{z}")
         print(f" fctiwz {y},{x}\n addi 27,31,{4*random.randrange(60)}\n stfiwx {y},0,27")
         print(f" lfd {y},{8*random.randrange(30)}(31)\n mtfsfi 7,0")
+    elif k == 19:                       # compare directly followed by branch
+        f = F()
+        first = random.choice([f"cmpw {f},{a},{b}", f"cmplw {f},{a},{b}",
+                               f"cmpwi {f},{a},{I()}", f"cmplwi {f},{a},{U()}",
+                               f"cmpw {f},{a},{a}", f"andi. {d},{a},{U() & 7}",
+                               f"add. {d},{a},{b}"])
+        if "." in first:
+            f = 0
+        cc = random.choice("eq ne lt gt le ge so ns".split())
+        if random.random() < 0.8:
+            print(f" {first}\n b{cc} {f},1f\n addi {d},{d},11\n1:")
+        else:                           # conditional return
+            print(f" bl 8f\n b 9f\n8: {first}\n b{cc}lr {f}\n addi {d},{d},13\n blr\n9:")
     elif k == 12:
         nb, r = random.randint(1, 32), random.randint(14, 18)
         print(f" addi 27,31,{random.randrange(200)}\n {random.choice(['lswi','stswi'])} {r},27,{nb}")

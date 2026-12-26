@@ -97,7 +97,11 @@ static void leave(code_t c, uint32_t pc, int reg, int why, int backward)
     w(c, 0xE8BD8FF8);                       /* pop {r3-r11, pc} */
 }
 
-/* set CR field n from the current ARM flags */
+/* The CR field (or -1) that the ARM flags still describe. A conditional branch
+ * directly after a compare or record form can then test the flags. */
+static int fl_field, fl_signed;
+
+/* set CR field n from the current ARM flags; leaves the flags alone */
 static void set_cr(code_t c, int n, int is_signed)
 {
     dpi(c, AL, MOV, 0, R2, 0, 2);
@@ -108,6 +112,8 @@ static void set_cr(code_t c, int n, int is_signed)
     ldr_cpu(c, R3, OFF(cr));
     bfi(c, R3, R2, (7-n)*4, 4);
     str_cpu(c, R3, OFF(cr));
+    fl_field = n;
+    fl_signed = is_signed;
 }
 static void record(code_t c, int r)         /* Rc=1: compare with zero */
 {
@@ -177,7 +183,8 @@ static uint32_t rlw_mask(int mb, int me)
 }
 
 /* conditional and register branches always end a block */
-static void cond_branch(code_t c, uint32_t i, uint32_t pc, uint32_t target, int reg)
+static void cond_branch(code_t c, uint32_t i, uint32_t pc, uint32_t target, int reg,
+                        int flags)
 {
     int bo = i>>21 & 31, bi = i>>16 & 31, link = i & 1;
     uint32_t *skip[2];
@@ -195,7 +202,12 @@ static void cond_branch(code_t c, uint32_t i, uint32_t pc, uint32_t target, int 
         str_cpu(c, R0, OFF(ctr));
         cond[n] = (bo & 2) ? NE : EQ; skip[n] = branch_fwd(c); n++;
     }
-    if (!(bo & 16)) {
+    if (!(bo & 16) && (bo & 4) && flags == bi >> 2 && (bi & 3) != 3) {
+        /* LT, GT or EQ of the compare just made (CTR forms clobber flags) */
+        int is = (bi & 3) == 0 ? (fl_signed ? LT : CC)
+               : (bi & 3) == 1 ? (fl_signed ? GT : HI) : EQ;
+        cond[n] = (bo & 8) ? is ^ 1 : is; skip[n] = branch_fwd(c); n++;
+    } else if (!(bo & 16)) {
         ldr_cpu(c, R0, OFF(cr));
         movimm(c, R1, 1u << (31 - bi));
         OPS(TST, 0, R0, R1);
@@ -560,12 +572,15 @@ uint32_t *jit_translate(uint32_t *out, const ppc_cpu *cpu, uint32_t pc)
 {
     code_t c = &out;
     rc_reset();
+    fl_field = -1;
 
     for (int n = 0; n < MAX_INSNS; n++, pc += 4) {
         uint32_t i = be32(cpu->mem + pc);
         int op = i >> 26, d = i>>21 & 31, a = i>>16 & 31;
         int32_t simm = (int16_t)i;
         uint32_t uimm = i & 0xFFFF;
+        int flags = fl_field;               /* left by the previous instruction */
+        fl_field = -1;
 
         switch (op) {
         case 14: case 15:                   /* addi, addis */
@@ -648,13 +663,13 @@ uint32_t *jit_translate(uint32_t *out, const ppc_cpu *cpu, uint32_t pc)
         }
         case 16: {                          /* bc */
             int32_t bd = (int16_t)(i & 0xFFFC);
-            cond_branch(c, i, pc, (i & 2) ? (uint32_t)bd : pc + bd, 0);
+            cond_branch(c, i, pc, (i & 2) ? (uint32_t)bd : pc + bd, 0, flags);
             return out;
         }
         case 19: {
             int xo = i>>1 & 0x3FF, b = i>>11 & 31;
-            if (xo == 16)  { cond_branch(c, i, pc, 0, OFF(lr));  return out; }
-            if (xo == 528) { cond_branch(c, i, pc, 0, OFF(ctr)); return out; }
+            if (xo == 16)  { cond_branch(c, i, pc, 0, OFF(lr), flags);  return out; }
+            if (xo == 528) { cond_branch(c, i, pc, 0, OFF(ctr), flags); return out; }
             if (xo == 150) break;           /* isync */
             int arm_op, inv_b = 0, inv_r = 0;
             switch (xo) {                   /* CR bit logic */
