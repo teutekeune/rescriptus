@@ -189,9 +189,6 @@ int darwin_syscall(ppc_cpu *c)
     case 25: ret = geteuid(); break;                    /* geteuid */
     case 43: ret = getegid(); break;                    /* getegid */
     case 47: ret = getgid(); break;                     /* getgid */
-    case 0x7FF1:                                        /* PPC fast trap (li r0,0x7ff1; sc; blr), value in r3 */
-        ret = 0;                                        /* meaning unknown; 0 until a run shows otherwise */
-        break;
     default:
         fprintf(stderr, "unimplemented syscall %d at %08x\n", (int)r[0], c->pc - 4);
         return 4;
