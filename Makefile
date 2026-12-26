@@ -24,5 +24,10 @@ tests/trap: tests/trap.c $(CORE) $(HDR)
 ppcbench: bench/bench.c bench/kernels.h $(CORE) $(HDR)
 	$(CC) $(CFLAGS) -Isrc -static -o $@ bench/bench.c $(CORE) -lm
 
+# armv7 iOS 8 build, no Apple SDK: checks the toolchain, then builds ios/out
+.PHONY: ios
+ios:
+	sh ios/check.sh && sh ios/build.sh
+
 clean:
 	rm -rf ppcrun ppcbench tests/out tests/interrupt tests/trap
