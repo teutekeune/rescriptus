@@ -49,6 +49,20 @@ int main(int argc, char **argv)
     for (;;) {
         int why = jit_run(&cpu);
         if (why == EXIT_INTERRUPT) continue;    /* nothing to deliver yet */
+        if (why == EXIT_TRAP && cpu.pc == 0xFFFF8600u) {
+            /* commpage memset, reached by dyld's zeroing call. Arguments are
+             * dst (r3), byte (r4), length (r5); the result is r3, as memset
+             * returns dst. Inferred from one call site, not checked against
+             * the commpage itself. */
+            uint32_t dst = cpu.gpr[3], n = cpu.gpr[5];
+            if (!guest_ok(&cpu, dst, n)) {
+                fprintf(stderr, "commpage memset: bad range %08x+%x\n", dst, n);
+                return 3;
+            }
+            memset(guest_ptr(&cpu, dst), (int)(cpu.gpr[4] & 0xFF), n);
+            cpu.pc = cpu.lr;
+            continue;
+        }
         if (why != EXIT_SYSCALL) {
             fprintf(stderr, "%s %08x at %08x (lr %08x)\n",
                     why == EXIT_TRAP ? "trap" : "unsupported instruction",
