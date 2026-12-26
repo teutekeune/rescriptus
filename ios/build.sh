@@ -9,6 +9,7 @@ O=ios/out; rm -rf $O; mkdir -p $O
 CF="-target armv7-apple-ios8.0 -mcpu=cortex-a9 -O2 -std=gnu11 -ffreestanding -fbuiltin
     -fno-stack-protector -ffp-contract=off -nostdlibinc -Iios/include"
 for f in src/*.c third_party/ptolemy/*.c; do clang $CF -c $f -o $O/$(basename $f .c).o; done
+clang $CF -Isrc -c bench/bench.c -o $O/bench.o
 
 # A link-time stand-in for libSystem: just the names we import. The device's
 # real /usr/lib/libSystem.B.dylib is what gets loaded.
@@ -34,5 +35,7 @@ d = open(p, "rb").read()
 assert d.count(old) == 1
 open(p, "wb").write(d.replace(old, new.ljust(len(old), b"\0")))
 PY
-$LD64 -arch armv7 -ios_version_min 8.0 -pie $O/*.o $O/libSystem.B.dylib -o $O/ppcrun
-echo "built $O/ppcrun"
+$LD64 -arch armv7 -ios_version_min 8.0 -pie $(ls $O/*.o | grep -v '/bench\.o') $O/libSystem.B.dylib -o $O/ppcrun
+$LD64 -arch armv7 -ios_version_min 8.0 -pie $(ls $O/*.o | grep -v -e '/main\.o' -e '/macho\.o') \
+      $O/libSystem.B.dylib -o $O/ppcbench
+echo "built $O/ppcrun and $O/ppcbench"

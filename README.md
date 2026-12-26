@@ -5,6 +5,7 @@
     qemu-arm ./ppcrun program [args...]   # static PPC Mach-O, or flat binary
 
 ## Layout
+- bench/           native ARM against translated loops (make ppcbench)
 - src/translate.c  decodes a PPC basic block and emits A32 code
 - src/arm.h        ARM instruction encoders
 - src/jit.c        code cache, dispatcher and block chaining

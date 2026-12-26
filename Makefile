@@ -21,5 +21,8 @@ tests/interrupt: tests/interrupt.c $(CORE) $(HDR)
 tests/trap: tests/trap.c $(CORE) $(HDR)
 	$(CC) $(CFLAGS) -Isrc -static -o $@ tests/trap.c $(CORE) -lm
 
+ppcbench: bench/bench.c bench/kernels.h $(CORE) $(HDR)
+	$(CC) $(CFLAGS) -Isrc -static -o $@ bench/bench.c $(CORE) -lm
+
 clean:
-	rm -rf ppcrun tests/out tests/interrupt tests/trap
+	rm -rf ppcrun ppcbench tests/out tests/interrupt tests/trap
