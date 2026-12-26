@@ -136,6 +136,7 @@ int darwin_syscall(ppc_cpu *c)
     case -27: r[3] = 0x203; return -1;                  /* thread_self_trap */
     case -28: r[3] = 0x303; return -1;                  /* task_self_trap */
     case -29: r[3] = 0x403; return -1;                  /* host_self_trap */
+    case -31: r[3] = 0x10000003; return -1;             /* mach_msg_overwrite_trap: MACH_SEND_INVALID_DEST, no port yet */
     }
 
     switch (r[0]) {
