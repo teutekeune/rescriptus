@@ -144,8 +144,13 @@ int darwin_syscall(ppc_cpu *c)
             const uint8_t *h = guest_ptr(c, msg);   /* header: bits, size, remote, local, reserved, id */
             fprintf(stderr, "  bits %08x size %u remote %08x local %08x id %d\n",
                     be32(h), be32(h + 4), be32(h + 8), be32(h + 12), (int)be32(h + 20));
-            fprintf(stderr, "  body %08x %08x %08x %08x\n",
-                    be32(h + 24), be32(h + 28), be32(h + 32), be32(h + 36));
+            /* the whole body, up to the send size, and the reply buffer */
+            uint32_t words = (r[5] > 24 ? r[5] - 24 : 0) / 4;
+            if (words > 12) words = 12;
+            fprintf(stderr, "  body");
+            for (uint32_t i = 0; i < words && guest_ok(c, msg + 24 + 4 * i, 4); i++)
+                fprintf(stderr, " %08x", be32(guest_ptr(c, msg + 24 + 4 * i)));
+            fprintf(stderr, "\n  rcv_msg %08x rcv_size %u\n", r[10], r[6]);
         }
         r[3] = 0x10000003;                              /* MACH_SEND_INVALID_DEST, as before */
         return -1;
