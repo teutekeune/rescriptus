@@ -36,16 +36,23 @@ int main(int argc, char **argv)
     }
 
     /* the commpage: not written yet, so reaching it stops with its address */
-    if (cpu.map) gmem_map(&cpu, 0xFFFF8000u, 0x8000);
+    if (cpu.map) {
+        gmem_map(&cpu, 0xFFFF8000u, 0x8000);
+        /* tw 31,r0,r0: an unconditional trap, so a jump into the page stops here */
+        uint8_t *cp = guest_ptr(&cpu, 0xFFFF8000u);
+        for (uint32_t i = 0; i < 0x8000; i += 4) {
+            cp[i] = 0x7F; cp[i + 1] = 0xE0; cp[i + 2] = 0x00; cp[i + 3] = 0x08;
+        }
+    }
     darwin_init(MEM_SIZE, cpu.image_end, getenv("RC_ROOT"));
 
     for (;;) {
         int why = jit_run(&cpu);
         if (why == EXIT_INTERRUPT) continue;    /* nothing to deliver yet */
         if (why != EXIT_SYSCALL) {
-            fprintf(stderr, "%s %08x at %08x\n",
+            fprintf(stderr, "%s %08x at %08x (lr %08x)\n",
                     why == EXIT_TRAP ? "trap" : "unsupported instruction",
-                    guest_ok(&cpu, cpu.pc, 4) ? be32(guest_ptr(&cpu, cpu.pc)) : 0, cpu.pc);
+                    guest_ok(&cpu, cpu.pc, 4) ? be32(guest_ptr(&cpu, cpu.pc)) : 0, cpu.pc, cpu.lr);
             return 3;
         }
         int status = darwin_syscall(&cpu);
