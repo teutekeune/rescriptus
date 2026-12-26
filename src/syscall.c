@@ -18,7 +18,7 @@
 #define PAGES (1u << 14)                    /* 64 MB of guest memory */
 
 /* Darwin's values, which the guest uses whatever the host is */
-enum { D_EBADF = 9, D_ENOMEM = 12, D_EFAULT = 14, D_EINVAL = 22, D_ENOTSUP = 45 };
+enum { D_ENOENT = 2, D_EBADF = 9, D_ENOMEM = 12, D_EFAULT = 14, D_EINVAL = 22, D_ENOTSUP = 45 };
 enum { D_O_NONBLOCK = 4, D_O_APPEND = 8, D_O_CREAT = 0x200, D_O_TRUNC = 0x400,
        D_O_EXCL = 0x800 };
 enum { D_MAP_SHARED = 1, D_MAP_FIXED = 0x10, D_MAP_ANON = 0x1000, D_PROT_WRITE = 2 };
@@ -184,6 +184,23 @@ int darwin_syscall(ppc_cpu *c)
         r[4] = (uint32_t)at;
         c->pc += 4;
         return -1;
+    }
+    case 202: {                                         /* sysctl: only {CTL_HW, HW_PAGESIZE} */
+        uint32_t mib = r[3], oldp = r[5], oldlenp = r[6];
+        if (r[4] != 2 || !guest_ok(c, mib, 8)) { err = D_EINVAL; break; }
+        const uint8_t *m = guest_ptr(c, mib);
+        if (be32(m) != 6 || be32(m + 4) != 7) { err = D_ENOENT; break; }
+        if (oldp) {
+            if (!guest_ok(c, oldp, 4)) { err = D_EFAULT; break; }
+            uint8_t *o = guest_ptr(c, oldp);    /* 4096, big-endian */
+            o[0] = 0; o[1] = 0; o[2] = 0x10; o[3] = 0;
+        }
+        if (oldlenp) {
+            if (!guest_ok(c, oldlenp, 4)) { err = D_EFAULT; break; }
+            uint8_t *l = guest_ptr(c, oldlenp); /* the size of the value written */
+            l[0] = 0; l[1] = 0; l[2] = 0; l[3] = 4;
+        }
+        break;
     }
     case 20: ret = getpid(); break;                     /* getpid */
     case 24: ret = getuid(); break;                     /* getuid */
