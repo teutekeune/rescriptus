@@ -18,6 +18,7 @@ typedef struct ppc_cpu {
                                    for one flat block at mem */
     uint8_t *present;           /* which MiBs of map are backed */
     void *fallback;             /* its state: FPSCR, VRs, reservation */
+    uint32_t cthread;           /* thread pointer (fast traps 0x7ff1/2) */
 } ppc_cpu;
 
 static inline uint8_t *guest_ptr(const ppc_cpu *c, uint32_t a)

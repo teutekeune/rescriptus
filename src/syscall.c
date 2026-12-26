@@ -11,14 +11,17 @@
 #include <sys/types.h>
 #include <unistd.h>
 #include <stdlib.h>
+#include <sys/stat.h>
+#include <sys/time.h>
+#include <dirent.h>
 #include "gmem.h"
 #include "syscall.h"
 
 #define PAGE  4096u
-#define PAGES (1u << 14)                    /* 64 MB of guest memory */
+#define PAGES (1u << 15)                    /* 128 MB of guest memory */
 
 /* Darwin's values, which the guest uses whatever the host is */
-enum { D_ENOENT = 2, D_EBADF = 9, D_ENOMEM = 12, D_EFAULT = 14, D_EINVAL = 22, D_ENOTSUP = 45 };
+enum { D_EBADF = 9, D_ENOMEM = 12, D_EFAULT = 14, D_EINVAL = 22, D_ENOTSUP = 45 };
 enum { D_O_NONBLOCK = 4, D_O_APPEND = 8, D_O_CREAT = 0x200, D_O_TRUNC = 0x400,
        D_O_EXCL = 0x800 };
 enum { D_MAP_SHARED = 1, D_MAP_FIXED = 0x10, D_MAP_ANON = 0x1000, D_PROT_WRITE = 2 };
@@ -37,6 +40,9 @@ void darwin_init(uint32_t mem_size, uint32_t image_end, const char *dir)
     if (arena_hi > PAGES) arena_hi = PAGES;
     memset(used, 0, sizeof used);
 }
+
+static void put32(uint8_t *p, uint32_t v)
+{ p[0] = v >> 24; p[1] = v >> 16; p[2] = v >> 8; p[3] = v; }
 
 static int guest_errno(int e)
 {
@@ -63,9 +69,73 @@ static const char *host_path(const char *p)
     if (root && p[0] == '/' && strlen(root) + strlen(p) < sizeof buf) {
         strcpy(buf, root);
         strcat(buf, p);
-        if (!access(buf, F_OK)) return buf;
+        if (!lstat(buf, &(struct stat){0})) return buf;   /* links count */
     }
     return p;
+}
+
+static void put16(uint8_t *p, uint32_t v) { p[0] = v >> 8; p[1] = v; }
+
+/* guest string, or NULL if it is not a terminated string of mapped memory */
+static const char *guest_str(const ppc_cpu *c, uint32_t at)
+{
+    for (uint32_t n = 0; n < 1024; n++) {
+        if (!guest_ok(c, at, n + 1)) return NULL;
+        if (!*guest_ptr(c, at + n)) return (const char *)guest_ptr(c, at);
+    }
+    return NULL;
+}
+
+/* Tiger's 32-bit struct stat: 96 bytes, big-endian */
+static int put_stat(ppc_cpu *c, uint32_t at, const struct stat *s)
+{
+    if (!guest_ok(c, at, 96)) return D_EFAULT;
+    uint8_t *p = guest_ptr(c, at);
+    memset(p, 0, 96);
+    put32(p, s->st_dev);            put32(p + 4, s->st_ino);
+    put16(p + 8, s->st_mode);       put16(p + 10, s->st_nlink);
+    put32(p + 12, s->st_uid);       put32(p + 16, s->st_gid);
+    put32(p + 20, s->st_rdev);      put32(p + 24, s->st_atime);
+    put32(p + 32, s->st_mtime);     put32(p + 40, s->st_ctime);
+    put32(p + 48, (uint64_t)s->st_size >> 32);
+    put32(p + 52, s->st_size);
+    put32(p + 56, (uint64_t)s->st_blocks >> 32);
+    put32(p + 60, s->st_blocks);    put32(p + 64, s->st_blksize);
+    return 0;
+}
+
+#define MAX_DIRS 64
+static struct { DIR *d; struct dirent *held; } dirs[MAX_DIRS];
+
+/* getdirentries, built on readdir because the host's record layout differs */
+static int do_dirents(ppc_cpu *c, int fd, uint32_t buf, uint32_t len, int64_t *ret)
+{
+    if (fd < 0 || fd >= MAX_DIRS) return D_EBADF;
+    if (!guest_ok(c, buf, len)) return D_EFAULT;
+    if (!dirs[fd].d) {
+        int copy = dup(fd);
+        if (copy < 0 || !(dirs[fd].d = fdopendir(copy))) return guest_errno(errno);
+    }
+    uint32_t used_bytes = 0;
+    for (;;) {
+        struct dirent *e = dirs[fd].held ? dirs[fd].held : readdir(dirs[fd].d);
+        dirs[fd].held = NULL;
+        if (!e) break;
+        uint32_t n = strlen(e->d_name);
+        if (n > 255) continue;
+        uint32_t rec = (8 + n + 1 + 3) & ~3u;
+        if (used_bytes + rec > len) { dirs[fd].held = e; break; }
+        uint8_t *p = guest_ptr(c, buf + used_bytes);
+        memset(p, 0, rec);
+        put32(p, e->d_ino);
+        put16(p + 4, rec);
+        p[6] = e->d_type;
+        p[7] = n;
+        memcpy(p + 8, e->d_name, n);
+        used_bytes += rec;
+    }
+    *ret = used_bytes;
+    return 0;
 }
 
 static int open_flags(uint32_t f)
@@ -123,11 +193,42 @@ static int do_mmap(ppc_cpu *c, uint32_t *out)
     return 0;
 }
 
+int darwin_vm_allocate(ppc_cpu *c, uint32_t *addr, uint32_t len, int fixed)
+{
+    uint32_t saved[10];
+    memcpy(saved, c->gpr, sizeof saved);
+    c->gpr[3] = *addr;
+    c->gpr[4] = len;
+    c->gpr[5] = 3;
+    c->gpr[6] = D_MAP_ANON | (fixed ? D_MAP_FIXED : 0);
+    c->gpr[7] = (uint32_t)-1;
+    c->gpr[8] = c->gpr[9] = 0;
+    int err = do_mmap(c, addr);
+    memcpy(c->gpr, saved, sizeof saved);
+    return err;
+}
+
+void darwin_vm_free(ppc_cpu *c, uint32_t addr, uint32_t len)
+{
+    if ((addr & (PAGE - 1)) || !len || !guest_ok(c, addr, len)) return;
+    for (uint32_t p = addr / PAGE; p <= (addr + len - 1) / PAGE && p < PAGES; p++)
+        used[p] = 0;
+    jit_flush();
+}
+
 int darwin_syscall(ppc_cpu *c)
 {
     uint32_t *r = c->gpr;
     int err = 0;
     int64_t ret = 0;
+
+    if (getenv("RC_TRACE"))
+        fprintf(stderr, "sc %d(%x, %x, %x, %x) at %08x\n", (int)r[0], r[3], r[4],
+                r[5], r[6], c->pc - 4);
+
+    /* machine-dependent fast traps */
+    if (r[0] == 0x7FF1) { c->cthread = r[3]; return -1; }
+    if (r[0] == 0x7FF2) { r[3] = c->cthread; return -1; }
 
     /* Mach traps have negative numbers and return to the next instruction.
      * Port names are made up: nothing can be sent to them yet. */
@@ -136,36 +237,21 @@ int darwin_syscall(ppc_cpu *c)
     case -27: r[3] = 0x203; return -1;                  /* thread_self_trap */
     case -28: r[3] = 0x303; return -1;                  /* task_self_trap */
     case -29: r[3] = 0x403; return -1;                  /* host_self_trap */
-    case -31: {                                         /* mach_msg_overwrite_trap: log the request, then fail it */
-        uint32_t msg = r[3];
-        fprintf(stderr, "mach_msg %08x option %x send %u rcv %u rcv_name %x timeout %u\n",
-                msg, r[4], r[5], r[6], r[7], r[8]);
-        if (guest_ok(c, msg, 40)) {
-            const uint8_t *h = guest_ptr(c, msg);   /* header: bits, size, remote, local, reserved, id */
-            fprintf(stderr, "  bits %08x size %u remote %08x local %08x id %d\n",
-                    be32(h), be32(h + 4), be32(h + 8), be32(h + 12), (int)be32(h + 20));
-            /* the whole body, up to the send size, and the reply buffer */
-            uint32_t words = (r[5] > 24 ? r[5] - 24 : 0) / 4;
-            if (words > 12) words = 12;
-            fprintf(stderr, "  body");
-            for (uint32_t i = 0; i < words && guest_ok(c, msg + 24 + 4 * i, 4); i++)
-                fprintf(stderr, " %08x", be32(guest_ptr(c, msg + 24 + 4 * i)));
-            fprintf(stderr, "\n  rcv_msg %08x rcv_size %u\n", r[10], r[6]);
-            /* nine arguments fit in r3..r11; the first stack parameter is at r1+24 */
-            fprintf(stderr, "  r9 %08x r10 %08x r11 %08x stack24 %08x\n", r[9], r[10], r[11],
-                    guest_ok(c, r[1] + 24, 4) ? be32(guest_ptr(c, r[1] + 24)) : 0);
-        }
-        r[3] = 0x10000003;                              /* MACH_SEND_INVALID_DEST, as before */
-        return -1;
-    }
+    case -31: r[3] = mach_message(c, r[3], r[6]); return -1;   /* mach_msg */
     }
 
-    switch (r[0]) {
+    uint32_t number = r[0];
+    if (number == 0) {                  /* indirect: real number in r3 */
+        number = r[3];
+        memmove(&r[3], &r[4], 7 * sizeof r[0]);
+    }
+
+    switch (number) {
     case 1:                                             /* exit */
         return (int)r[3];
     case 3: case 4: {                                   /* read, write */
         if (!guest_ok(c, r[4], r[5])) { err = D_EFAULT; break; }
-        ssize_t n = r[0] == 3 ? read(r[3], guest_ptr(c, r[4]), r[5])
+        ssize_t n = number == 3 ? read(r[3], guest_ptr(c, r[4]), r[5])
                               : write(r[3], guest_ptr(c, r[4]), r[5]);
         if (n < 0) err = guest_errno(errno); else ret = n;
         break;
@@ -180,14 +266,170 @@ int darwin_syscall(ppc_cpu *c)
         break;
     }
     case 6:                                             /* close */
+        if (r[3] < MAX_DIRS && dirs[r[3]].d) {
+            closedir(dirs[r[3]].d);
+            dirs[r[3]].d = NULL;
+            dirs[r[3]].held = NULL;
+        }
         if (close(r[3]) < 0) err = guest_errno(errno);
         break;
+    case 20: ret = getpid(); break;
+    case 24: ret = getuid(); break;
+    case 25: ret = geteuid(); break;
+    case 43: ret = getegid(); break;
+    case 47: ret = getgid(); break;
+    case 327: break;                                    /* issetugid: no */
+    case 37:                                            /* kill: only ourselves */
+        if ((int)r[3] == getpid()) return 128 + (r[4] & 127);
+        err = 1;
+        break;
+    case 46: case 48: break;        /* sigaction, sigprocmask: no signals yet */
+    case 33: case 188: case 190: {          /* access, stat, lstat */
+        const char *path = guest_str(c, r[3]);
+        struct stat st;
+        if (!path) { err = D_EFAULT; break; }
+        path = host_path(path);
+        if (number == 33) { if (access(path, r[4])) err = guest_errno(errno); }
+        else if (number == 188 ? stat(path, &st) : lstat(path, &st)) err = guest_errno(errno);
+        else err = put_stat(c, r[4], &st);
+        break;
+    }
+    case 279: case 280: case 281: {     /* stat, lstat, fstat _extended: no ACLs */
+        struct stat st;
+        const char *path = number == 281 ? NULL : guest_str(c, r[3]);
+        if (number != 281 && !path) { err = D_EFAULT; break; }
+        if (number == 281 ? fstat(r[3], &st)
+            : number == 279 ? stat(host_path(path), &st) : lstat(host_path(path), &st))
+            err = guest_errno(errno);
+        else err = put_stat(c, r[4], &st);
+        if (!err && r[6] && guest_ok(c, r[6], 4)) put32(guest_ptr(c, r[6]), 0);
+        break;
+    }
+    case 189: {                                         /* fstat */
+        struct stat st;
+        if (fstat(r[3], &st)) err = guest_errno(errno);
+        else err = put_stat(c, r[4], &st);
+        break;
+    }
+    case 196:                                           /* getdirentries */
+        err = do_dirents(c, r[3], r[4], r[5], &ret);
+        if (!err && r[6] && guest_ok(c, r[6], 4)) put32(guest_ptr(c, r[6]), 0);
+        break;
+    case 121: {                                         /* writev */
+        if (r[5] > 1024 || !guest_ok(c, r[4], 8 * r[5])) { err = D_EINVAL; break; }
+        for (uint32_t i = 0; i < r[5]; i++) {
+            uint32_t at = be32(guest_ptr(c, r[4] + 8 * i));
+            uint32_t len = be32(guest_ptr(c, r[4] + 8 * i + 4));
+            if (!guest_ok(c, at, len)) { err = D_EFAULT; break; }
+            ssize_t n = write(r[3], guest_ptr(c, at), len);
+            if (n < 0) { if (!ret) err = guest_errno(errno); break; }
+            ret += n;
+            if ((uint32_t)n < len) break;
+        }
+        break;
+    }
+    case 153: {                                         /* pread */
+        if (!guest_ok(c, r[4], r[5])) { err = D_EFAULT; break; }
+        ssize_t n = pread(r[3], guest_ptr(c, r[4]), r[5],
+                          (off_t)((uint64_t)r[6] << 32 | r[7]));
+        if (n < 0) err = guest_errno(errno); else ret = n;
+        break;
+    }
+    case 240: case 241: break;                          /* list xattrs: none */
+    case 234: case 235: err = 93; break;                /* get xattr: ENOATTR */
+    case 74: case 75: break;            /* mprotect, madvise: not enforced */
+    case 296: case 299: case 300:       /* no shared region: dyld maps itself */
+        err = 45;
+        break;
+    case 12: {                                          /* chdir */
+        const char *path = guest_str(c, r[3]);
+        if (!path) err = D_EFAULT;
+        else if (chdir(host_path(path))) err = guest_errno(errno);
+        break;
+    }
+    case 13:                                            /* fchdir */
+        if (fchdir(r[3])) err = guest_errno(errno);
+        break;
+    case 157: case 158: {       /* statfs, fstatfs: enough for opendir() */
+        if (!guest_ok(c, r[4], 256)) { err = D_EFAULT; break; }
+        uint8_t *p = guest_ptr(c, r[4]);
+        memset(p, 0, 256);              /* no union mount flags */
+        put32(p + 4, 4096);             /* f_bsize */
+        put32(p + 8, 65536);            /* f_iosize */
+        break;
+    }
+    case 58: {                                          /* readlink */
+        const char *path = guest_str(c, r[3]);
+        if (!path || !guest_ok(c, r[4], r[5])) { err = D_EFAULT; break; }
+        ssize_t n = readlink(host_path(path), (char *)guest_ptr(c, r[4]), r[5]);
+        if (n < 0) err = guest_errno(errno); else ret = n;
+        break;
+    }
+    case 92:                                            /* fcntl */
+        if (r[4] == 1) ret = 0;                         /* F_GETFD */
+        else if (r[4] != 2) err = D_EINVAL;             /* F_SETFD: ignored */
+        break;
+    case 49:                                            /* getlogin */
+        if (r[4] < 7 || !guest_ok(c, r[3], 7)) err = D_EINVAL;
+        else memcpy(guest_ptr(c, r[3]), "mobile", 7);
+        break;
+    case 54: err = 25; break;                           /* ioctl: not a tty */
+    case 116: {                                         /* gettimeofday */
+        struct timeval tv;
+        gettimeofday(&tv, NULL);
+        if (r[3]) {
+            if (!guest_ok(c, r[3], 8)) { err = D_EFAULT; break; }
+            put32(guest_ptr(c, r[3]), tv.tv_sec);
+            put32(guest_ptr(c, r[3] + 4), tv.tv_usec);
+        }
+        break;
+    }
     case 73: {                                          /* munmap */
         uint32_t len = r[4];
         if ((r[3] & (PAGE - 1)) || !len || !guest_ok(c, r[3], len)) { err = D_EINVAL; break; }
         for (uint32_t p = r[3] / PAGE; p <= (r[3] + len - 1) / PAGE && p < PAGES; p++)
             used[p] = 0;
         jit_flush();
+        break;
+    }
+    case 202: {                                         /* __sysctl, reads only */
+        if (r[4] < 2 || !guest_ok(c, r[3], 8) || (r[5] && !guest_ok(c, r[6], 4))) {
+            err = D_EFAULT; break;
+        }
+        uint32_t top = be32(guest_ptr(c, r[3])), sub = be32(guest_ptr(c, r[3] + 4));
+        const char *str = NULL;
+        uint32_t val = 0;
+        static const char *const names[] =      /* sysctlbyname: OIDs {6, 100+i} */
+            { "hw.cputype", "hw.cpusubtype" };
+        if (top == 0 && sub == 3) {             /* name to OID */
+            uint32_t at = r[7], n = r[8], i;
+            if (!guest_ok(c, at, n) || !r[5] || !guest_ok(c, r[5], 8) || !r[6]) {
+                err = D_EFAULT; break;
+            }
+            for (i = 0; i < 2; i++)
+                if (n == strlen(names[i]) && !memcmp(guest_ptr(c, at), names[i], n)) break;
+            if (i == 2) { err = 2; break; }
+            put32(guest_ptr(c, r[5]), 6);
+            put32(guest_ptr(c, r[5] + 4), 100 + i);
+            put32(guest_ptr(c, r[6]), 8);
+            break;
+        }
+        if (top == 6 && sub == 100)     val = 18;           /* CPU_TYPE_POWERPC */
+        else if (top == 6 && sub == 101) val = 10;          /* 7400 */
+        else if (top == 6 && sub == 3)  val = 1;            /* hw.ncpu */
+        else if (top == 6 && sub == 7)  val = 4096;         /* hw.pagesize */
+        else if (top == 1 && sub == 2)  str = "8.0.0";      /* kern.osrelease */
+        else if (top == 1 && sub == 35) val = c->mem_size;  /* kern.usrstack */
+        else { err = 2; break; }                            /* ENOENT */
+        uint32_t len = str ? strlen(str) + 1 : 4;
+        if (r[5]) {
+            if (be32(guest_ptr(c, r[6])) < len || !guest_ok(c, r[5], len)) {
+                err = D_ENOMEM; break;
+            }
+            if (str) memcpy(guest_ptr(c, r[5]), str, len);
+            else put32(guest_ptr(c, r[5]), val);
+        }
+        if (r[6]) put32(guest_ptr(c, r[6]), len);
         break;
     }
     case 197: {                                         /* mmap */
@@ -206,34 +448,8 @@ int darwin_syscall(ppc_cpu *c)
         c->pc += 4;
         return -1;
     }
-    case 202: {                                         /* sysctl: only {CTL_HW, HW_PAGESIZE} */
-        uint32_t mib = r[3], oldp = r[5], oldlenp = r[6];
-        if (r[4] != 2 || !guest_ok(c, mib, 8)) { err = D_EINVAL; break; }
-        const uint8_t *m = guest_ptr(c, mib);
-        if (be32(m) != 6 || be32(m + 4) != 7) { err = D_ENOENT; break; }
-        if (oldp) {
-            if (!guest_ok(c, oldp, 4)) { err = D_EFAULT; break; }
-            uint8_t *o = guest_ptr(c, oldp);    /* 4096, big-endian */
-            o[0] = 0; o[1] = 0; o[2] = 0x10; o[3] = 0;
-        }
-        if (oldlenp) {
-            if (!guest_ok(c, oldlenp, 4)) { err = D_EFAULT; break; }
-            uint8_t *l = guest_ptr(c, oldlenp); /* the size of the value written */
-            l[0] = 0; l[1] = 0; l[2] = 0; l[3] = 4;
-        }
-        break;
-    }
-    case 20: ret = getpid(); break;                     /* getpid */
-    case 24: ret = getuid(); break;                     /* getuid */
-    case 25: ret = geteuid(); break;                    /* geteuid */
-    case 43: ret = getegid(); break;                    /* getegid */
-    case 47: ret = getgid(); break;                     /* getgid */
-    case 0x7FF1:                                        /* PPC fast trap: li r0,0x7ff1; sc; blr */
-        /* Fast traps return to sc+4 (the blr), not sc+8: no skip on success. */
-        r[3] = GUEST_TLS;                               /* guessed: per-thread data pointer, dyld reads it */
-        return -1;
     default:
-        fprintf(stderr, "unimplemented syscall %d at %08x\n", (int)r[0], c->pc - 4);
+        fprintf(stderr, "unimplemented syscall %d at %08x\n", (int)number, c->pc - 4);
         return 4;
     }
     if (err) {

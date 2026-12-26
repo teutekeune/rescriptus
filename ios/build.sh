@@ -37,6 +37,6 @@ assert d.count(old) == 1
 open(p, "wb").write(d.replace(old, new.ljust(len(old), b"\0")))
 PY
 $LD64 -arch armv7 -ios_version_min 8.0 -pie $(ls $O/*.o | grep -v '/bench\.o') $O/libSystem.B.dylib -o $O/ppcrun
-$LD64 -arch armv7 -ios_version_min 8.0 -pie $(ls $O/*.o | grep -v -e '/main\.o' -e '/macho\.o' -e '/syscall\.o' -e '/gmem\.o') \
+$LD64 -arch armv7 -ios_version_min 8.0 -pie $(ls $O/*.o | grep -v -e '/main\.o' -e '/macho\.o' -e '/syscall\.o' -e '/mach\.o' -e '/gmem\.o') \
       $O/libSystem.B.dylib -o $O/ppcbench
 echo "built $O/ppcrun and $O/ppcbench"
