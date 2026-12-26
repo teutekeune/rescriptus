@@ -51,6 +51,16 @@ void ppc_mmu_fault(CPU *c, uint32_t ea, int acc, uint32_t why)
 void ppc_tlb_load(CPU *c, uint32_t ea, int insn) { (void)ea; (void)insn; c->halted = 1; }
 void ppc_tlb_invalidate(CPU *c, uint32_t ea) { (void)ea; c->halted = 1; }
 
+/* iOS starts threads with VFP flush-to-zero on, but PowerPC keeps denormals.
+ * Clears FZ (FPSCR bit 24) and returns the previous value of the register. */
+static uint32_t host_keep_denormals(void)
+{
+    uint32_t old;
+    __asm__ volatile("vmrs %0, fpscr" : "=r"(old));
+    __asm__ volatile("vmsr fpscr, %0" :: "r"(old & ~(1u << 24)));
+    return old;
+}
+
 int fallback_step(ppc_cpu *g)
 {
     CPU *c = g->fallback;
@@ -65,7 +75,10 @@ int fallback_step(ppc_cpu *g)
     for (int f = 0; f < 8; f++) cr_set_field(c, f, g->cr >> (28 - 4 * f) & 15);
     c->so = g->xer_so; c->ca = g->xer_ca; c->ov = g->xer_ov; c->xer_bc = g->xer_bc;
     c->halted = 0;
-    if (interp_step(c) || c->halted)
+    uint32_t host_fpscr = host_keep_denormals();
+    int failed = interp_step(c) || c->halted;
+    __asm__ volatile("vmsr fpscr, %0" :: "r"(host_fpscr));
+    if (failed)
         return -1;                              /* guest state left as it was */
     memcpy(g->gpr, c->gpr, sizeof c->gpr);
     g->pc = c->pc; g->lr = c->lr; g->ctr = c->ctr; g->cr = cr_get(c);
