@@ -1,0 +1,11 @@
+/* minimal Darwin armv7 declarations for rescriptus; not an SDK */
+#pragma once
+#include <sys/types.h>
+void *mmap(void *, size_t, int, int, int, off_t);
+#define PROT_READ   1
+#define PROT_WRITE  2
+#define PROT_EXEC   4
+#define MAP_PRIVATE 0x0002
+#define MAP_JIT     0x0800
+#define MAP_ANON    0x1000
+#define MAP_FAILED  ((void *)-1)

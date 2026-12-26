@@ -37,6 +37,11 @@ int jit_init(size_t bytes)
     /* NB: needs a kernel that permits RWX pages. */
     cache = mmap(NULL, bytes, PROT_READ|PROT_WRITE|PROT_EXEC,
                  MAP_PRIVATE|MAP_ANON, -1, 0);
+#ifdef __APPLE__ /* some iOS setups only allow this with MAP_JIT */
+    if (cache == MAP_FAILED)
+        cache = mmap(NULL, bytes, PROT_READ|PROT_WRITE|PROT_EXEC,
+                     MAP_PRIVATE|MAP_ANON|MAP_JIT, -1, 0);
+#endif
     if (cache == MAP_FAILED) return -1;
     end = cache + bytes;
     memcpy(cache, tramp, sizeof tramp);

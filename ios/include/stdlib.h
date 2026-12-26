@@ -1,0 +1,8 @@
+/* minimal Darwin armv7 declarations for rescriptus; not an SDK */
+#pragma once
+#include <stddef.h>
+void *malloc(size_t); void *calloc(size_t, size_t); void free(void *);
+_Noreturn void exit(int); _Noreturn void abort(void);
+char *getenv(const char *); long strtol(const char *, char **, int);
+int abs(int);
+int atoi(const char *);
