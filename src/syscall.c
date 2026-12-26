@@ -184,6 +184,11 @@ int darwin_syscall(ppc_cpu *c)
         c->pc += 4;
         return -1;
     }
+    case 20: ret = getpid(); break;                     /* getpid */
+    case 24: ret = getuid(); break;                     /* getuid */
+    case 25: ret = geteuid(); break;                    /* geteuid */
+    case 43: ret = getegid(); break;                    /* getegid */
+    case 47: ret = getgid(); break;                     /* getgid */
     default:
         fprintf(stderr, "unimplemented syscall %d at %08x\n", (int)r[0], c->pc - 4);
         return 4;
