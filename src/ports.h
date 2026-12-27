@@ -1,0 +1,16 @@
+#ifndef PORTS_H
+#define PORTS_H
+#include "ppc.h"
+
+/* Names the guest gets for things we emulate. Real port names are small. */
+#define FAKE_THREAD 0xF0000203u
+#define FAKE_TASK   0xF0000303u
+#define FAKE_HOST   0xF0000403u
+#define FAKE_PORT   0xF0000503u
+
+extern int ports_on;                /* RC_PORTS: guest ports are host ports */
+void ports_init(void);
+uint32_t ports_msg(ppc_cpu *c, uint32_t msg, uint32_t option, uint32_t send_size,
+                   uint32_t rcv_size, uint32_t rcv_name, uint32_t timeout);
+void ports_before_native_exec(void);
+#endif

@@ -1,0 +1,257 @@
+/* With RC_PORTS set, guest port names are host port names, and messages between
+ * guest processes go through the host kernel. Only the header and descriptors
+ * change byte order: both ends of a body are PowerPC. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <sys/select.h>
+#include <sys/wait.h>
+#include <fcntl.h>
+#include "gmem.h"
+#include "syscall.h"
+#include "ports.h"
+#include "hostmach.h"
+
+#define LIFELINE 250                /* the name server exits when all copies close */
+#define MAX_MSG (4u << 20)
+#define MAX_DESC 64
+
+int ports_on;
+uint32_t nameserver_handle(void *buf, port_t original);
+
+static uint32_t swap(uint32_t v)
+{ return v >> 24 | (v >> 8 & 0xFF00) | (v << 8 & 0xFF0000) | v << 24; }
+
+static uint32_t send_msg(ppc_cpu *c, uint32_t at, uint32_t option, uint32_t size,
+                         uint32_t timeout)
+{
+    if (size < 24 || size > MAX_MSG || (size & 3) || !guest_ok(c, at, size))
+        return 0x10000002;                              /* SEND_INVALID_DATA */
+    uint32_t *w = malloc(size + 4), ndesc = 0, ret = 0x10000002;
+    uint32_t *port_copies[MAX_DESC] = {0};
+    struct { uint32_t at, len; } release[MAX_DESC];
+    int nrelease = 0;
+    if (!w) return 0x1000000D;                          /* SEND_NO_BUFFER */
+    memcpy(w, guest_ptr(c, at), size);
+    for (int i = 0; i < 6; i++) w[i] = swap(w[i]);
+    w[0] &= COMPLEX | 0xFFFF;
+    w[1] = size;
+
+    if (w[0] & COMPLEX) {
+        if (size < 28) goto out;
+        ndesc = swap(w[6]);
+        if (ndesc > MAX_DESC || 28 + 12 * ndesc > size) goto out;
+        w[6] = ndesc;
+        for (uint32_t i = 0; i < ndesc; i++) {
+            uint32_t *d = w + 7 + 3 * i;
+            uint32_t a = swap(d[0]), n = swap(d[1]), k = swap(d[2]);
+            uint32_t type = k & 0xFF, disp = k >> 8 & 0xFF, dealloc = k >> 24;
+            if (type == 0) {                            /* one port */
+                d[0] = a; d[1] = 0; d[2] = disp << 16;
+                continue;
+            }
+            uint32_t bytes = type == 2 ? 4 * n : n;
+            if (type > 3 || n > MAX_MSG || (bytes && !guest_ok(c, a, bytes))) goto out;
+            void *data = bytes ? guest_ptr(c, a) : NULL;
+            if (type == 2 && bytes) {                   /* array of port names */
+                uint32_t *v = port_copies[i] = malloc(bytes);
+                if (!v) goto out;
+                for (uint32_t j = 0; j < n; j++) v[j] = be32(guest_ptr(c, a + 4 * j));
+                data = v;
+            }
+            d[0] = (uint32_t)(uintptr_t)data;
+            d[1] = n;
+            /* always a copy: guest pages are not the kernel's to take */
+            d[2] = (type == 2 ? disp << 16 : 0) | type << 24;
+            if (dealloc && bytes) { release[nrelease].at = a; release[nrelease++].len = bytes; }
+        }
+    }
+    ret = mach_msg(w, SEND | (option & SEND_TIMEOUT), size, 0, 0, timeout, 0);
+    if (!ret)
+        for (int i = 0; i < nrelease; i++) darwin_vm_free(c, release[i].at, release[i].len);
+out:
+    for (uint32_t i = 0; i < MAX_DESC; i++) free(port_copies[i]);
+    free(w);
+    return ret;
+}
+
+static uint32_t receive_msg(ppc_cpu *c, uint32_t at, uint32_t option, uint32_t max,
+                            uint32_t name, uint32_t timeout)
+{
+    if (max > MAX_MSG) max = MAX_MSG;
+    if (max < 24 || !guest_ok(c, at, max)) return 0x10004008;   /* RCV_INVALID_DATA */
+    uint32_t *w = calloc(1, max + 8);
+    if (!w) return 0x10004008;
+    /* keep timeout, large and trailer options */
+    uint32_t ret = mach_msg(w, RCV | (option & 0xFF000104), 0, max, name, timeout, 0);
+    if (ret) {
+        if (ret == 0x10004004) put32(guest_ptr(c, at + 4), w[1]);   /* TOO_LARGE */
+        free(w);
+        return ret;
+    }
+    uint32_t size = w[1], complex = w[0] & COMPLEX;
+    uint32_t body = (size + 3) & ~3u, total = body;
+    if (body + 8 <= max) total = body + w[body / 4 + 1];        /* trailer */
+    if (total > max) total = max;
+
+    if (complex) {
+        uint32_t ndesc = w[6];
+        for (uint32_t i = 0; i < ndesc && 28 + 12 * (i + 1) <= size; i++) {
+            uint32_t *d = w + 7 + 3 * i;
+            uint32_t a = d[0], n = d[1], k = d[2], type = k >> 24;
+            if (type == 0) {
+                d[0] = swap(a); d[1] = 0; d[2] = swap((k >> 16 & 0xFF) << 8);
+                continue;
+            }
+            uint32_t bytes = type == 2 ? 4 * n : n, guest = 0;
+            if (bytes) {
+                if (darwin_vm_allocate(c, &guest, bytes, 0) || !guest_ok(c, guest, bytes)) {
+                    ret = 0x10004008;           /* the rest of the message is lost */
+                } else if (type == 2) {
+                    for (uint32_t j = 0; j < n; j++)
+                        put32(guest_ptr(c, guest + 4 * j), ((uint32_t *)(uintptr_t)a)[j]);
+                } else {
+                    memcpy(guest_ptr(c, guest), (void *)(uintptr_t)a, bytes);
+                }
+                vm_deallocate(mach_task_self_, a, bytes);
+            }
+            d[0] = swap(guest);
+            d[1] = swap(n);
+            d[2] = swap(1u << 24 | (type == 2 ? (k >> 16 & 0xFF) << 8 : 0) | type);
+        }
+        w[6] = swap(ndesc);
+    }
+    w[0] &= COMPLEX | 0xFFFF;
+    w[4] = 0;                                           /* no voucher */
+    for (int i = 0; i < 6; i++) w[i] = swap(w[i]);
+    for (uint32_t i = body / 4; i < total / 4; i++) w[i] = swap(w[i]);
+    memcpy(guest_ptr(c, at), w, total);
+    free(w);
+    return ret;
+}
+
+uint32_t ports_msg(ppc_cpu *c, uint32_t msg, uint32_t option, uint32_t send_size,
+                   uint32_t rcv_size, uint32_t rcv_name, uint32_t timeout)
+{
+    uint32_t ret = 0;
+    if (option & SEND) ret = send_msg(c, msg, option, send_size, timeout);
+    if (!ret && (option & RCV))
+        ret = receive_msg(c, msg, option, rcv_size, rcv_name, timeout);
+    return ret;
+}
+
+#ifndef RC_MOCK_MACH
+/* a send right from a one-port message */
+static port_t take_port(port_t from, uint32_t timeout)
+{
+    uint32_t w[32] = {0};
+    if (mach_msg(w, RCV | RCV_TIMEOUT, 0, sizeof w, from, timeout, 0)) return 0;
+    return (w[0] & COMPLEX) ? w[7] : 0;
+}
+
+static void serve(int lifeline)
+{
+    static uint32_t buf[1024];
+    port_t self = mach_task_self_, inbox, parent, original = 0;
+    if (task_get_special_port(self, BOOTSTRAP_PORT, &parent) ||
+        mach_port_allocate(self, RECEIVE_RIGHT, &inbox) ||
+        mach_port_insert_right(self, inbox, inbox, MAKE_SEND)) _exit(1);
+
+    /* hand the parent our port, then learn the original bootstrap port */
+    uint32_t hello[10] = { COMPLEX | COPY_SEND, 40, parent, 0, 0, 1,
+                           1, inbox, 0, (uint32_t)COPY_SEND << 16 };
+    if (mach_msg(hello, SEND, 40, 0, 0, 0, 0)) _exit(1);
+    if (!(original = take_port(inbox, 5000))) _exit(1);
+
+    for (;;) {
+        fd_set set;
+        struct timeval now = {0};
+        FD_ZERO(&set);
+        FD_SET(lifeline, &set);
+        if (select(lifeline + 1, &set, NULL, NULL, &now) > 0) _exit(0);
+        memset(buf, 0, sizeof buf);
+        if (mach_msg(buf, RCV | RCV_TIMEOUT, 0, sizeof buf, inbox, 1000, 0)) continue;
+        uint32_t n = nameserver_handle(buf, original);
+        if (n && mach_msg(buf, SEND | SEND_TIMEOUT, n, 0, 0, 1000, 0)) mach_msg_destroy(buf);
+    }
+}
+
+static int start_server(void)
+{
+    port_t self = mach_task_self_, original, inbox, server;
+    int pipes[2];
+    if (task_get_special_port(self, BOOTSTRAP_PORT, &original) ||
+        mach_port_allocate(self, RECEIVE_RIGHT, &inbox) ||
+        mach_port_insert_right(self, inbox, inbox, MAKE_SEND) || pipe(pipes) ||
+        task_set_special_port(self, BOOTSTRAP_PORT, inbox)) return -1;
+    fflush(NULL);
+    pid_t pid = fork();
+    if (pid == 0) {
+        if (fork() != 0) _exit(0);      /* so the guest's wait() never sees it */
+        close(pipes[1]);
+        int null = open("/dev/null", O_RDWR);
+        for (int fd = 0; fd < 3; fd++) dup2(null, fd);  /* hold no guest pipes */
+        serve(pipes[0]);
+    }
+    task_set_special_port(self, BOOTSTRAP_PORT, original);
+    close(pipes[0]);
+    dup2(pipes[1], LIFELINE);
+    close(pipes[1]);
+    if (pid < 0) return -1;
+    waitpid(pid, NULL, 0);
+    server = take_port(inbox, 5000);
+    mach_port_destroy(self, inbox);
+    if (!server) return -1;
+    uint32_t tell[10] = { COMPLEX | COPY_SEND, 40, server, 0, 0, 2,
+                          1, original, 0, (uint32_t)COPY_SEND << 16 };
+    if (mach_msg(tell, SEND, 40, 0, 0, 0, 0)) return -1;
+    return task_set_special_port(self, BOOTSTRAP_PORT, server);
+}
+#endif
+
+void ports_init(void)
+{
+#if !defined(__APPLE__) && !defined(RC_MOCK_MACH)
+    return;
+#endif
+    if (!getenv("RC_PORTS")) return;
+#ifndef RC_MOCK_MACH
+    if (!getenv("RC_NAMESERVER")) {
+        if (start_server()) { fprintf(stderr, "ppcrun: no name server, RC_PORTS off\n"); return; }
+        setenv("RC_NAMESERVER", "1", 1);
+    }
+#endif
+    ports_on = 1;
+}
+
+/* programs that are not ours expect the system's bootstrap port */
+void ports_before_native_exec(void)
+{
+    port_t self = mach_task_self_, server, reply = mach_reply_port();
+    uint32_t w[32] = { COPY_SEND | 21 << 8, 24, 0, reply, 0, NS_ORIGINAL };
+    if (!ports_on || task_get_special_port(self, BOOTSTRAP_PORT, &server)) return;
+    w[2] = server;
+    if (mach_msg(w, SEND | SEND_TIMEOUT, 24, 0, 0, 1000, 0)) return;
+    memset(w, 0, sizeof w);
+    if (!mach_msg(w, RCV | RCV_TIMEOUT, 0, sizeof w, reply, 1000, 0) && (w[0] & COMPLEX))
+        task_set_special_port(self, BOOTSTRAP_PORT, w[7]);
+}
+
+#if !defined(__APPLE__) && !defined(RC_MOCK_MACH)
+/* no Mach on this host: ports_on is never set, so none of these are reached */
+port_t mach_task_self_;
+port_t mach_reply_port(void) { return 0; }
+int mach_port_allocate(port_t t, int r, port_t *n) { (void)t; (void)r; (void)n; return 4; }
+int mach_port_destroy(port_t t, port_t n) { (void)t; (void)n; return 4; }
+int mach_port_deallocate(port_t t, port_t n) { (void)t; (void)n; return 4; }
+int mach_port_mod_refs(port_t t, port_t n, int r, int d) { (void)t; (void)n; (void)r; (void)d; return 4; }
+int mach_port_move_member(port_t t, port_t a, port_t b) { (void)t; (void)a; (void)b; return 4; }
+int mach_port_insert_right(port_t t, port_t n, port_t p, int d) { (void)t; (void)n; (void)p; (void)d; return 4; }
+int task_get_special_port(port_t t, int w, port_t *p) { (void)t; (void)w; (void)p; return 4; }
+int task_set_special_port(port_t t, int w, port_t p) { (void)t; (void)w; (void)p; return 4; }
+int mach_msg(void *m, int o, uint32_t s, uint32_t r, port_t n, uint32_t t, port_t x)
+{ (void)m; (void)o; (void)s; (void)r; (void)n; (void)t; (void)x; return 0x10000003; }
+void mach_msg_destroy(void *m) { (void)m; }
+int vm_deallocate(port_t t, uintptr_t a, uintptr_t n) { (void)t; (void)a; (void)n; return 4; }
+#endif

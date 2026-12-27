@@ -6,3 +6,4 @@ _Noreturn void exit(int); _Noreturn void abort(void);
 char *getenv(const char *); long strtol(const char *, char **, int);
 int abs(int);
 int atoi(const char *);
+int setenv(const char *, const char *, int);

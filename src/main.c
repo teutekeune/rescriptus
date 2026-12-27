@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "syscall.h"
+#include "ports.h"
 #include "gmem.h"
 #include "commpage.h"
 
@@ -22,6 +23,7 @@ int main(int argc, char **argv)
     }
     FILE *f = argc > 1 ? fopen(argv[1], "rb") : NULL;
     if (!f) { fprintf(stderr, "usage: %s program [args...]\n", argv[0]); return 2; }
+    ports_init();               /* before the guest sees the environment */
     cpu.mem = calloc(1, MEM_SIZE);
     cpu.mem_size = MEM_SIZE;
     if (!cpu.mem || jit_init(4u << 20)) { perror("init"); return 2; }

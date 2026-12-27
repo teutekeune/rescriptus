@@ -16,6 +16,8 @@
 #include <dirent.h>
 #include "gmem.h"
 #include "syscall.h"
+#include "ports.h"
+uint32_t mach_reply_port(void);
 
 #define PAGE  4096u
 #define PAGES (1u << 15)                    /* 128 MB of guest memory */
@@ -243,11 +245,18 @@ int darwin_syscall(ppc_cpu *c)
     /* Mach traps have negative numbers and return to the next instruction.
      * Port names are made up: nothing can be sent to them yet. */
     switch ((int32_t)r[0]) {
-    case -26: r[3] = 0x103; return -1;                  /* mach_reply_port */
-    case -27: r[3] = 0x203; return -1;                  /* thread_self_trap */
-    case -28: r[3] = 0x303; return -1;                  /* task_self_trap */
-    case -29: r[3] = 0x403; return -1;                  /* host_self_trap */
-    case -31: r[3] = mach_message(c, r[3], r[6]); return -1;   /* mach_msg */
+    case -26: r[3] = ports_on ? mach_reply_port() : 0x103; return -1;
+    case -27: r[3] = ports_on ? FAKE_THREAD : 0x203; return -1;  /* thread_self */
+    case -28: r[3] = ports_on ? FAKE_TASK : 0x303; return -1;    /* task_self */
+    case -29: r[3] = ports_on ? FAKE_HOST : 0x403; return -1;    /* host_self */
+    case -31:                                                    /* mach_msg */
+        /* messages to the emulated kernel objects are answered here */
+        if (ports_on && !(guest_ok(c, r[3], 24) &&
+                          be32(guest_ptr(c, r[3] + 8)) >= 0xF0000000u && (r[4] & 1)))
+            r[3] = ports_msg(c, r[3], r[4], r[5], r[6], r[7], r[8]);
+        else
+            r[3] = mach_message(c, r[3], r[6]);
+        return -1;
     }
 
     uint32_t number = r[0];

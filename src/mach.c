@@ -4,6 +4,8 @@
 #include <string.h>
 #include "gmem.h"
 #include "syscall.h"
+#include "ports.h"
+#include "hostmach.h"
 
 #define MIG_BAD_ID (-303)
 #define KERN_NO_SPACE 3
@@ -17,6 +19,39 @@ uint32_t mach_message(ppc_cpu *c, uint32_t msg, uint32_t rcv_size)
     uint32_t arg[4] = {0}, out[4] = {0};
     for (int i = 0; i < 4; i++)                     /* body after NDR */
         if (guest_ok(c, msg + 32 + 4 * i, 4)) arg[i] = be32(m + 32 + 4 * i);
+
+    if (ports_on) {                 /* port rights are real: ask the host kernel */
+        port_t self = mach_task_self_, name = 0;
+        int handled = 1;
+        switch (id) {
+        case 3204: ret = mach_port_allocate(self, arg[0], &name); out[0] = name;
+            if (!ret) size = 40;
+            break;
+        case 3205: ret = mach_port_destroy(self, arg[0]); break;
+        case 3206: ret = mach_port_deallocate(self, arg[0]); break;
+        case 3208: ret = mach_port_mod_refs(self, arg[0], arg[1], arg[2]); break;
+        case 3212: ret = mach_port_move_member(self, arg[0], arg[1]); break;
+        case 3214:                  /* one descriptor, NDR, then the new name */
+            if (!guest_ok(c, msg, 52)) { ret = 4; break; }
+            ret = mach_port_insert_right(self, be32(m + 48), be32(m + 28),
+                                         be32(m + 36) >> 8 & 0xFF);
+            break;
+        case 3213: case 3218: break;            /* notifications, limits: no */
+        case 3409:
+            if (arg[0] == BOOTSTRAP_PORT && !task_get_special_port(self, BOOTSTRAP_PORT, &name)) {
+                if (rcv_size < 40 || !guest_ok(c, msg, 40)) return 0x10004004;
+                put32(m, 0x80001200); put32(m + 4, 40); put32(m + 8, 0);
+                put32(m + 12, local); put32(m + 16, 0); put32(m + 20, id + 100);
+                put32(m + 24, 1); put32(m + 28, name); put32(m + 32, 0);
+                put32(m + 36, MOVE_SEND << 8);
+                return 0;
+            }
+            handled = 0;
+            break;
+        default: handled = 0;
+        }
+        if (handled) goto reply;
+    }
 
     switch (id) {
     case 200: {                             /* host_info: basic, priority */
@@ -60,8 +95,8 @@ uint32_t mach_message(ppc_cpu *c, uint32_t msg, uint32_t rcv_size)
         if (rcv_size < 40 || !guest_ok(c, msg, 40)) return 0x10004004;
         put32(m, 0x80001200); put32(m + 4, 40); put32(m + 8, 0);
         put32(m + 12, local); put32(m + 16, 0); put32(m + 20, id + 100);
-        put32(m + 24, 1); put32(m + 28, 0x503); put32(m + 32, 0);
-        put32(m + 36, 0x00110000);                  /* MOVE_SEND port */
+        put32(m + 24, 1); put32(m + 28, ports_on ? FAKE_PORT : 0x503); put32(m + 32, 0);
+        put32(m + 36, MOVE_SEND << 8);              /* disposition, type */
         return 0;
     case 3801: {                                    /* vm_allocate */
         uint32_t at = arg[0];
@@ -87,6 +122,7 @@ uint32_t mach_message(ppc_cpu *c, uint32_t msg, uint32_t rcv_size)
         ret = (uint32_t)MIG_BAD_ID;
     }
 
+reply:
     if (rcv_size < size || !guest_ok(c, msg, size)) return 0x10004004;
     put32(m, 0x1200);                               /* MOVE_SEND_ONCE */
     put32(m + 4, size);

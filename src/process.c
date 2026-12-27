@@ -19,6 +19,7 @@ int _NSGetExecutablePath(char *, unsigned int *);
 #endif
 #include "gmem.h"
 #include "syscall.h"
+#include "ports.h"
 
 #define MAX_ARGS 1024
 
@@ -136,6 +137,7 @@ static int do_exec(ppc_cpu *c, uint32_t path_at, uint32_t argv_at, uint32_t env_
     for (uint32_t s = 1; s < 32; s++)
         if ((caught >> s & 1) && host_signal(s)) signal(host_signal(s), SIG_DFL);
     fflush(NULL);
+    if (kind != 1 && !line[0]) ports_before_native_exec();
     execve(kind == 1 ? self : line[0] ? run[0] : first, run, env);
     return errno;
 }
