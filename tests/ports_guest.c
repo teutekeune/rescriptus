@@ -38,7 +38,13 @@ static u32 task(void) { return sc(-28, 0, 0, 0, 0, 0, 0, 0); }
 
 static void msg(int option, u32 send, u32 rcv, u32 name, const char *what)
 {
-    if (sc(-31, (long)m, option, send, rcv, name, 10000, 0)) die(what);
+    u32 err = sc(-31, (long)m, option, send, rcv, name, 10000, 0);
+    if (err) {
+        char hex[] = "mach_msg 0x00000000: ";
+        for (int i = 0; i < 8; i++) hex[11 + i] = "0123456789abcdef"[err >> (28 - 4 * i) & 15];
+        say(hex);
+        die(what);
+    }
 }
 
 static void call(u32 to, u32 id, u32 size, u32 complex, const char *what)
@@ -136,10 +142,13 @@ int main(void)
     if (err != 1102) die("unknown name");
     say("ok   registered; unknown names are refused\n");
 #ifdef FORK
+    long parent = sc(20, 0, 0, 0, 0, 0, 0, 0);
     long pid = sc(2, 0, 0, 0, 0, 0, 0, 0), child;
     __asm__ volatile("mr %0,4" : "=r"(child));
     if (pid < 0) die("fork");
-    if (!child) {
+    if (child) {                /* r4 is 1 in the child */
+        if (sc(39, 0, 0, 0, 0, 0, 0, 0) != parent) die("child role: not the parent's child");
+        say("ok   sending from the child process\n");
         u32 p = look_up(bootstrap(), "test.service", &err), reply = reply_port();
         if (!p) die("child look up");
         client_send(p, reply);
