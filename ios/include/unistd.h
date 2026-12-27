@@ -11,3 +11,10 @@ gid_t getgid(void); gid_t getegid(void);
 #define F_OK 0
 int dup(int), chdir(const char *), fchdir(int);
 ssize_t readlink(const char *, char *, size_t);
+pid_t fork(void), getppid(void), getpgrp(void), getpgid(pid_t);
+int setpgid(pid_t, pid_t), execve(const char *, char *const *, char *const *);
+int dup2(int, int), pipe(int *), fsync(int), unlink(const char *), rmdir(const char *);
+int link(const char *, const char *), symlink(const char *, const char *);
+pid_t tcgetpgrp(int); int tcsetpgrp(int, pid_t);
+#define X_OK 1
+_Noreturn void _exit(int);

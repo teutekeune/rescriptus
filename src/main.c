@@ -13,6 +13,13 @@
 int main(int argc, char **argv)
 {
     ppc_cpu cpu = {0};
+    char *name = NULL;                  /* --argv0: set by the guest's execve */
+    if (argc > 3 && !strcmp(argv[1], "--argv0")) {
+        name = argv[2];
+        argv[2] = argv[0];
+        argv += 2;
+        argc -= 2;
+    }
     FILE *f = argc > 1 ? fopen(argv[1], "rb") : NULL;
     if (!f) { fprintf(stderr, "usage: %s program [args...]\n", argv[0]); return 2; }
     cpu.mem = calloc(1, MEM_SIZE);
@@ -26,7 +33,10 @@ int main(int argc, char **argv)
     if (len >= 4 && (be32(file) == 0xFEEDFACE || be32(file) == 0xCAFEBABE)) {
         const char *root = getenv("RC_ROOT");
         if (root && gmem_init(&cpu, cpu.mem, MEM_SIZE)) { perror("init"); return 2; }
+        char *path = argv[1];
+        if (name) argv[1] = name;
         const char *why = macho_load(&cpu, file, len, root, argc - 1, argv + 1);
+        argv[1] = path;
         if (why) { fprintf(stderr, "%s: %s\n", argv[1], why); return 2; }
     } else {                                    /* flat image for the tests */
         if (len > MEM_SIZE - LOAD_AT - 0x10000) { fprintf(stderr, "too large\n"); return 2; }

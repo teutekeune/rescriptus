@@ -18,22 +18,28 @@ static void put32(uint8_t *p, uint32_t v)
 static const char *build_stack(ppc_cpu *cpu, uint32_t top, int argc, char **argv,
                                uint32_t header)
 {
-    uint32_t ptr[64], sp = top;
-    if (argc > 64) return "too many arguments";
-    for (int i = argc - 1; i >= 0; i--) {
-        size_t n = strlen(argv[i]) + 1;
+    extern char **environ;
+    static uint32_t ptr[2048];
+    uint32_t sp = top;
+    int envc = 0;
+    while (environ[envc]) envc++;
+    if (argc + envc > 2048) return "too many arguments";
+    for (int i = argc + envc - 1; i >= 0; i--) {
+        const char *s = i < argc ? argv[i] : environ[i - argc];
+        size_t n = strlen(s) + 1;
         if (n > STACK_ROOM / 4 || top - sp + n > STACK_ROOM / 2)
             return "arguments too long";
         sp -= n;
-        memcpy(cpu->mem + sp, argv[i], n);
+        memcpy(cpu->mem + sp, s, n);
         ptr[i] = sp;
     }
-    sp = (sp - 4 * (argc + 6)) & ~15u;
+    sp = (sp - 4 * (argc + envc + 6)) & ~15u;
     uint32_t w = sp;
     if (header) { put32(cpu->mem + w, header); w += 4; }
     put32(cpu->mem + w, argc); w += 4;
     for (int k = 0; k < argc; k++, w += 4) put32(cpu->mem + w, ptr[k]);
     put32(cpu->mem + w, 0); w += 4;                         /* end of argv */
+    for (int k = 0; k < envc; k++, w += 4) put32(cpu->mem + w, ptr[argc + k]);
     put32(cpu->mem + w, 0); w += 4;                         /* end of envp */
     if (header) { put32(cpu->mem + w, ptr[0]); w += 4; }    /* apple[0] */
     put32(cpu->mem + w, 0);

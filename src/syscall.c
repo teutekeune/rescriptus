@@ -41,10 +41,10 @@ void darwin_init(uint32_t mem_size, uint32_t image_end, const char *dir)
     memset(used, 0, sizeof used);
 }
 
-static void put32(uint8_t *p, uint32_t v)
+void put32(uint8_t *p, uint32_t v)
 { p[0] = v >> 24; p[1] = v >> 16; p[2] = v >> 8; p[3] = v; }
 
-static int guest_errno(int e)
+int guest_errno(int e)
 {
 #ifdef __APPLE__
     return e;
@@ -63,10 +63,11 @@ static int guest_errno(int e)
 }
 
 /* absolute guest paths are looked up under RC_ROOT first */
-static const char *host_path(const char *p)
+const char *host_path(const char *p)
 {
     static char buf[1024];
-    if (root && p[0] == '/' && strlen(root) + strlen(p) < sizeof buf) {
+    /* "/" itself stays the real root, or getcwd() cannot walk up to it */
+    if (root && p[0] == '/' && p[1] && strlen(root) + strlen(p) < sizeof buf) {
         strcpy(buf, root);
         strcat(buf, p);
         if (!lstat(buf, &(struct stat){0})) return buf;   /* links count */
@@ -77,7 +78,16 @@ static const char *host_path(const char *p)
 static void put16(uint8_t *p, uint32_t v) { p[0] = v >> 8; p[1] = v; }
 
 /* guest string, or NULL if it is not a terminated string of mapped memory */
-static const char *guest_str(const ppc_cpu *c, uint32_t at)
+const char *guest_str_long(const ppc_cpu *c, uint32_t at)
+{
+    for (uint32_t n = 0; n < 65536; n++) {
+        if (!guest_ok(c, at, n + 1)) return NULL;
+        if (!*guest_ptr(c, at + n)) return (const char *)guest_ptr(c, at);
+    }
+    return NULL;
+}
+
+const char *guest_str(const ppc_cpu *c, uint32_t at)
 {
     for (uint32_t n = 0; n < 1024; n++) {
         if (!guest_ok(c, at, n + 1)) return NULL;
@@ -246,6 +256,8 @@ int darwin_syscall(ppc_cpu *c)
         memmove(&r[3], &r[4], 7 * sizeof r[0]);
     }
 
+    if (process_syscall(c, number, &ret, &err)) goto done;
+
     switch (number) {
     case 1:                                             /* exit */
         return (int)r[3];
@@ -283,7 +295,6 @@ int darwin_syscall(ppc_cpu *c)
         if ((int)r[3] == getpid()) return 128 + (r[4] & 127);
         err = 1;
         break;
-    case 46: case 48: break;        /* sigaction, sigprocmask: no signals yet */
     case 33: case 188: case 190: {          /* access, stat, lstat */
         const char *path = guest_str(c, r[3]);
         struct stat st;
@@ -365,15 +376,10 @@ int darwin_syscall(ppc_cpu *c)
         if (n < 0) err = guest_errno(errno); else ret = n;
         break;
     }
-    case 92:                                            /* fcntl */
-        if (r[4] == 1) ret = 0;                         /* F_GETFD */
-        else if (r[4] != 2) err = D_EINVAL;             /* F_SETFD: ignored */
-        break;
     case 49:                                            /* getlogin */
         if (r[4] < 7 || !guest_ok(c, r[3], 7)) err = D_EINVAL;
         else memcpy(guest_ptr(c, r[3]), "mobile", 7);
         break;
-    case 54: err = 25; break;                           /* ioctl: not a tty */
     case 116: {                                         /* gettimeofday */
         struct timeval tv;
         gettimeofday(&tv, NULL);
@@ -452,6 +458,7 @@ int darwin_syscall(ppc_cpu *c)
         fprintf(stderr, "unimplemented syscall %d at %08x\n", (int)number, c->pc - 4);
         return 4;
     }
+done:
     if (err) {
         r[3] = err;                                     /* no skip */
     } else {

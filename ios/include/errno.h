@@ -3,3 +3,5 @@
 int *__error(void);
 #define errno (*__error())
 #define EFAULT 14
+#define EACCES 13
+#define EINVAL 22

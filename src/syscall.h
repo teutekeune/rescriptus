@@ -10,5 +10,12 @@ int darwin_syscall(ppc_cpu *cpu);
 /* anonymous guest memory, shared by mmap and the Mach vm calls; 0 on success */
 int darwin_vm_allocate(ppc_cpu *cpu, uint32_t *addr, uint32_t len, int fixed);
 void darwin_vm_free(ppc_cpu *cpu, uint32_t addr, uint32_t len);
+/* shared with process.c */
+const char *host_path(const char *path);
+const char *guest_str(const ppc_cpu *cpu, uint32_t at);
+const char *guest_str_long(const ppc_cpu *cpu, uint32_t at);
+void put32(uint8_t *p, uint32_t v);
+int guest_errno(int host);
+int process_syscall(ppc_cpu *cpu, uint32_t number, int64_t *ret, int *err);
 uint32_t mach_message(ppc_cpu *cpu, uint32_t msg, uint32_t rcv_size);
 #endif

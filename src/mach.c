@@ -8,9 +8,6 @@
 #define MIG_BAD_ID (-303)
 #define KERN_NO_SPACE 3
 
-static void put32(uint8_t *p, uint32_t v)
-{ p[0] = v >> 24; p[1] = v >> 16; p[2] = v >> 8; p[3] = v; }
-
 /* returns the trap's result: 0, or a mach_msg error */
 uint32_t mach_message(ppc_cpu *c, uint32_t msg, uint32_t rcv_size)
 {

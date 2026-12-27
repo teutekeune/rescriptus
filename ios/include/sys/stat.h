@@ -15,3 +15,7 @@ struct stat {
 int stat(const char *, struct stat *), lstat(const char *, struct stat *);
 int fstat(int, struct stat *);
 _Static_assert(sizeof(struct stat) == 108, "iOS armv7 struct stat");
+typedef unsigned short mode_t;
+mode_t umask(mode_t);
+int chmod(const char *, mode_t), mkdir(const char *, mode_t);
+#define S_ISREG(m) (((m) & 0170000) == 0100000)
