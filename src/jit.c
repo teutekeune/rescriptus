@@ -19,8 +19,22 @@ static unsigned generation;         /* bumped by every flush */
 static int (*enter)(ppc_cpu *, uint8_t *mem, void *code);
 struct jit_jump jit_jumps[JUMP_SLOTS];
 
+/* one bit per 4 KiB guest page that has translated code */
+static uint8_t has_code[1u << 17];
+
+static void mark_code(uint32_t page) { has_code[page >> 3 & 0x1FFFF] |= 1u << (page & 7); }
+
+/* guest memory in this range changed hands: drop translations only if needed */
+void jit_flush_range(uint32_t addr, uint32_t len)
+{
+    if (!len) return;
+    for (uint32_t p = addr >> 12; p <= (addr + len - 1) >> 12; p++)
+        if (has_code[p >> 3] >> (p & 7) & 1) { jit_flush(); return; }
+}
+
 void jit_flush(void)
 {
+    memset(has_code, 0, sizeof has_code);
     memset(map, 0, sizeof map);
     for (int i = 0; i < JUMP_SLOTS; i++)
         jit_jumps[i].pc = 1;                /* never an instruction address */
@@ -63,6 +77,8 @@ static uint32_t *lookup(const ppc_cpu *cpu, uint32_t pc)
     uint32_t *stop = jit_translate(start, cpu, pc);
     top = (uint8_t *)stop;
     FLUSH_ICACHE(start, (uint8_t *)stop - (uint8_t *)start);
+    mark_code(pc >> 12);
+    mark_code((pc >> 12) + 1);              /* a block may run into the next */
     map[h].pc = pc;
     map[h].code = start;
     return start;

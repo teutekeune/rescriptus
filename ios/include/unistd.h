@@ -18,3 +18,4 @@ int link(const char *, const char *), symlink(const char *, const char *);
 pid_t tcgetpgrp(int); int tcsetpgrp(int, pid_t);
 #define X_OK 1
 _Noreturn void _exit(int);
+int gethostname(char *, size_t);

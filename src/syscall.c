@@ -198,7 +198,7 @@ static int do_mmap(ppc_cpu *c, uint32_t *out)
     }
     for (uint32_t p = first; p < first + n && p < PAGES; p++)
         used[p] = 1;                        /* only the low arena is tracked */
-    jit_flush();                            /* code may have been replaced */
+    jit_flush_range(first * PAGE, n * PAGE);    /* code may have been replaced */
     *out = first * PAGE;
     return 0;
 }
@@ -223,7 +223,7 @@ void darwin_vm_free(ppc_cpu *c, uint32_t addr, uint32_t len)
     if ((addr & (PAGE - 1)) || !len || !guest_ok(c, addr, len)) return;
     for (uint32_t p = addr / PAGE; p <= (addr + len - 1) / PAGE && p < PAGES; p++)
         used[p] = 0;
-    jit_flush();
+    jit_flush_range(addr, len);
 }
 
 int darwin_syscall(ppc_cpu *c)
@@ -395,7 +395,7 @@ int darwin_syscall(ppc_cpu *c)
         if ((r[3] & (PAGE - 1)) || !len || !guest_ok(c, r[3], len)) { err = D_EINVAL; break; }
         for (uint32_t p = r[3] / PAGE; p <= (r[3] + len - 1) / PAGE && p < PAGES; p++)
             used[p] = 0;
-        jit_flush();
+        jit_flush_range(r[3], len);
         break;
     }
     case 202: {                                         /* __sysctl, reads only */
@@ -425,6 +425,11 @@ int darwin_syscall(ppc_cpu *c)
         else if (top == 6 && sub == 3)  val = 1;            /* hw.ncpu */
         else if (top == 6 && sub == 7)  val = 4096;         /* hw.pagesize */
         else if (top == 1 && sub == 2)  str = "8.0.0";      /* kern.osrelease */
+        else if (top == 1 && sub == 10) {                   /* kern.hostname */
+            static char host[256];
+            if (gethostname(host, sizeof host - 1)) host[0] = 0;
+            str = host;
+        }
         else if (top == 1 && sub == 35) val = c->mem_size;  /* kern.usrstack */
         else { err = 2; break; }                            /* ENOENT */
         uint32_t len = str ? strlen(str) + 1 : 4;
