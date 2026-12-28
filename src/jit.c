@@ -1,6 +1,7 @@
 /* Code cache, block lookup and dispatcher. */
 #include <string.h>
 #include <sys/mman.h>
+#include "gmem.h"
 #include "ppc.h"
 #include "arm.h"
 #ifdef __APPLE__
@@ -102,6 +103,10 @@ static void fp_leave(uint32_t old)
 
 static uint32_t flat_map[4096];
 
+/* a jump outside guest memory; bare test CPUs declare no bounds */
+static int wild(const ppc_cpu *cpu)
+{ return (cpu->map || cpu->mem_size) && !guest_ok(cpu, cpu->pc, 4); }
+
 static int run(ppc_cpu *cpu)
 {
     uint32_t *map = cpu->map;
@@ -109,6 +114,7 @@ static int run(ppc_cpu *cpu)
         for (int i = 0; i < 4096; i++) flat_map[i] = (uint32_t)(uintptr_t)cpu->mem;
         map = flat_map;
     }
+    if (wild(cpu)) return EXIT_ILLEGAL;
     uint32_t *code = lookup(cpu, cpu->pc);
     for (;;) {
         if (__atomic_exchange_n(&cpu->interrupt, 0, __ATOMIC_ACQUIRE))
@@ -122,6 +128,7 @@ static int run(ppc_cpu *cpu)
         } else if (why != EXIT_NEXT) return why;
 
         unsigned before = generation;
+        if (wild(cpu)) return EXIT_ILLEGAL;
         code = lookup(cpu, cpu->pc);
         if (why == EXIT_NEXT) {
             struct jit_jump *j = &jit_jumps[(cpu->pc >> 2) & (JUMP_SLOTS - 1)];

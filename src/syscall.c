@@ -42,6 +42,8 @@ void darwin_init(uint32_t mem_size, uint32_t image_end, const char *dir)
     arena_hi = (mem_size - (2u << 20)) / PAGE;      /* stay below the stack */
     if (arena_hi > PAGES) arena_hi = PAGES;
     memset(used, 0, sizeof used);
+    for (uint32_t p = 0; p < (image_end + PAGE - 1) / PAGE && p < PAGES; p++)
+        used[p] = 1;                    /* the program itself */
 }
 
 void put32(uint8_t *p, uint32_t v)
@@ -74,6 +76,15 @@ const char *host_path(const char *p)
         strcpy(buf, root);
         strcat(buf, p);
         if (!lstat(buf, &(struct stat){0})) return buf;   /* links count */
+        /* a new file goes in the tree if its folder is there */
+        char *slash = strrchr(buf, '/');
+        if (slash > buf + strlen(root)) {
+            struct stat dir;
+            *slash = 0;
+            int inside = !stat(buf, &dir) && S_ISDIR(dir.st_mode);
+            *slash = '/';
+            if (inside) return buf;
+        }
     }
     return p;
 }
@@ -208,6 +219,10 @@ static int do_mmap(ppc_cpu *c, uint32_t *out)
 
 int darwin_vm_allocate(ppc_cpu *c, uint32_t *addr, uint32_t len, int fixed)
 {
+    /* unlike mmap, a fixed vm_allocate must not replace what is there */
+    if (fixed && len)
+        for (uint32_t p = *addr / PAGE; p <= (*addr + len - 1) / PAGE && p < PAGES; p++)
+            if (used[p]) return D_ENOMEM;
     uint32_t saved[10];
     memcpy(saved, c->gpr, sizeof saved);
     c->gpr[3] = *addr;
@@ -250,6 +265,12 @@ int darwin_syscall(ppc_cpu *c)
     case -27: r[3] = ports_on ? FAKE_THREAD : 0x203; return -1;  /* thread_self */
     case -28: r[3] = ports_on ? FAKE_TASK : 0x303; return -1;    /* task_self */
     case -29: r[3] = ports_on ? FAKE_HOST : 0x403; return -1;    /* host_self */
+    case -89:                               /* mach_timebase_info: 40 ns a tick */
+        if (!guest_ok(c, r[3], 8)) { r[3] = 1; return -1; }
+        put32(guest_ptr(c, r[3]), 40);
+        put32(guest_ptr(c, r[3] + 4), 1);
+        r[3] = 0;
+        return -1;
     case -31:                                                    /* mach_msg */
         /* messages to the emulated kernel objects are answered here */
         if (ports_on && !(guest_ok(c, r[3], 24) &&
@@ -358,6 +379,8 @@ int darwin_syscall(ppc_cpu *c)
     }
     case 240: case 241: break;                          /* list xattrs: none */
     case 234: case 235: err = 93; break;                /* get xattr: ENOATTR */
+    case 26: break;           /* ptrace: Foundation calls it at start-up */
+    case 97: err = 43; break;   /* socket: no networking yet */
     case 74: case 75: break;            /* mprotect, madvise: not enforced */
     case 296: case 299: case 300:       /* no shared region: dyld maps itself */
         err = 45;
@@ -398,6 +421,8 @@ int darwin_syscall(ppc_cpu *c)
             put32(guest_ptr(c, r[3]), tv.tv_sec);
             put32(guest_ptr(c, r[3] + 4), tv.tv_usec);
         }
+        ret = (uint32_t)tv.tv_sec;      /* ppc: libc stores r3 and r4 itself */
+        r[4] = tv.tv_usec;
         break;
     }
     case 73: {                                          /* munmap */
