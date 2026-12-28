@@ -5,3 +5,4 @@ int *__error(void);
 #define EFAULT 14
 #define EACCES 13
 #define EINVAL 22
+#define EINTR 4

@@ -17,6 +17,7 @@
 #include "gmem.h"
 #include "syscall.h"
 #include "ports.h"
+#include "signals.h"
 uint32_t mach_reply_port(void);
 
 #define PAGE  4096u
@@ -265,7 +266,11 @@ int darwin_syscall(ppc_cpu *c)
         memmove(&r[3], &r[4], 7 * sizeof r[0]);
     }
 
-    if (process_syscall(c, number, &ret, &err)) goto done;
+    uint32_t args[8];               /* to run it again after a signal */
+    memcpy(args, &r[3], sizeof args);
+    int signals = signal_syscall(c, number, &ret, &err);
+    if (signals == 2) return -1;
+    if (signals || process_syscall(c, number, &ret, &err)) goto done;
 
     switch (number) {
     case 1:                                             /* exit */
@@ -300,10 +305,6 @@ int darwin_syscall(ppc_cpu *c)
     case 43: ret = getegid(); break;
     case 47: ret = getgid(); break;
     case 327: break;                                    /* issetugid: no */
-    case 37:                                            /* kill: only ourselves */
-        if ((int)r[3] == getpid()) return 128 + (r[4] & 127);
-        err = 1;
-        break;
     case 33: case 188: case 190: {          /* access, stat, lstat */
         const char *path = guest_str(c, r[3]);
         struct stat st;
@@ -473,6 +474,13 @@ int darwin_syscall(ppc_cpu *c)
         return 4;
     }
 done:
+    /* read, write, wait4, writev interrupted by a handler with SA_RESTART */
+    if (err == 4 && (number == 3 || number == 4 || number == 7 || number == 121) &&
+        signals_restartable()) {
+        memcpy(&r[3], args, sizeof args);
+        c->pc -= 4;
+        return -1;
+    }
     if (err) {
         r[3] = err;                                     /* no skip */
     } else {

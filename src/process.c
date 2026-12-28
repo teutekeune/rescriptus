@@ -20,21 +20,9 @@ int _NSGetExecutablePath(char *, unsigned int *);
 #include "gmem.h"
 #include "syscall.h"
 #include "ports.h"
+#include "signals.h"
 
 #define MAX_ARGS 1024
-
-static uint32_t caught;             /* guest signals with a handler, by number */
-static uint32_t handlers[32], masks[32], flags_of[32], blocked;
-
-static int host_signal(uint32_t n)
-{
-    switch (n) {
-    case 1: return SIGHUP;   case 2: return SIGINT;   case 3: return SIGQUIT;
-    case 13: return SIGPIPE; case 15: return SIGTERM; case 18: return SIGTSTP;
-    case 21: return SIGTTIN; case 22: return SIGTTOU;
-    default: return 0;                  /* left alone */
-    }
-}
 
 static void self_path(char *out, uint32_t size)
 {
@@ -134,8 +122,6 @@ static int do_exec(ppc_cpu *c, uint32_t path_at, uint32_t argv_at, uint32_t env_
     if (root) { snprintf(rootvar, sizeof rootvar, "RC_ROOT=%s", root); env[e++] = rootvar; }
     env[e] = NULL;
 
-    for (uint32_t s = 1; s < 32; s++)
-        if ((caught >> s & 1) && host_signal(s)) signal(host_signal(s), SIG_DFL);
     fflush(NULL);
     if (kind != 1 && !line[0]) ports_before_native_exec();
     execve(kind == 1 ? self : line[0] ? run[0] : first, run, env);
@@ -224,6 +210,7 @@ int process_syscall(ppc_cpu *c, uint32_t number, int64_t *ret, int *err)
         if (pid < 0) { e = errno; break; }
         *ret = pid ? pid : getppid();
         r[4] = pid == 0;                        /* libc tells them apart by r4 */
+        if (!pid) signals_child();
         /* a MAP_JIT region may not survive fork: the child gets its own */
         if (!pid && jit_init(4u << 20)) _exit(127);
         break;
@@ -234,7 +221,7 @@ int process_syscall(ppc_cpu *c, uint32_t number, int64_t *ret, int *err)
         if (r[6] && !guest_ok(c, r[6], 72)) { e = EFAULT; break; }
         pid_t pid = waitpid((int)r[3], &status, host);
         if (pid < 0) { e = errno; break; }
-        if (r[4] && pid) put32(guest_ptr(c, r[4]), status);
+        if (r[4] && pid) put32(guest_ptr(c, r[4]), status_to_guest(status));
         if (r[6]) memset(guest_ptr(c, r[6]), 0, 72);    /* rusage: not kept */
         *ret = pid;
         break;
@@ -265,35 +252,6 @@ int process_syscall(ppc_cpu *c, uint32_t number, int64_t *ret, int *err)
         default: e = EINVAL;
         }
         if (v < 0) e = errno; else *ret = v;
-        break;
-    }
-    case 46: {                          /* sigaction: {handler, mask, flags} */
-        uint32_t s = r[3];
-        if (!s || s >= 32) { e = EINVAL; break; }
-        uint32_t old[3] = { handlers[s], masks[s], flags_of[s] };
-        if (r[4]) {
-            if (!guest_ok(c, r[4], 12)) { e = EFAULT; break; }
-            const uint8_t *a = guest_ptr(c, r[4]);
-            handlers[s] = be32(a);      /* the kernel struct has a trampoline */
-            masks[s] = be32(a + 8);
-            flags_of[s] = be32(a + 12);
-            caught = handlers[s] > 1 ? caught | 1u << s : caught & ~(1u << s);
-            if (host_signal(s)) signal(host_signal(s), handlers[s] ? SIG_IGN : SIG_DFL);
-        }
-        if (r[5]) {
-            if (!guest_ok(c, r[5], 12)) { e = EFAULT; break; }
-            for (int k = 0; k < 3; k++) put32(guest_ptr(c, r[5] + 4 * k), old[k]);
-        }
-        break;
-    }
-    case 48: {                                          /* sigprocmask: kept, unused */
-        uint32_t old = blocked;
-        if (r[4]) {
-            if (!guest_ok(c, r[4], 4)) { e = EFAULT; break; }
-            uint32_t set = be32(guest_ptr(c, r[4]));
-            blocked = r[3] == 1 ? blocked | set : r[3] == 2 ? blocked & ~set : set;
-        }
-        if (r[5] && guest_ok(c, r[5], 4)) put32(guest_ptr(c, r[5]), old);
         break;
     }
     case 54: e = do_ioctl(c, r[3], r[4], r[5]); if (e < 0) e = 25; break;
