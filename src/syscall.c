@@ -68,26 +68,64 @@ int guest_errno(int e)
 }
 
 /* absolute guest paths are looked up under RC_ROOT first */
-const char *host_path(const char *p)
+/* Maps a guest path into RC_ROOT, following links the way the guest sees them:
+ * an absolute link inside the tree stays inside the tree. The last component is
+ * followed only when asked (not for lstat, unlink and the like). */
+static const char *map_path(const char *p, int follow)
 {
-    static char buf[1024];
+    static char out[2048];
+    char rest[2048], link[1024];
+    struct stat st;
     /* "/" itself stays the real root, or getcwd() cannot walk up to it */
-    if (root && p[0] == '/' && p[1] && strlen(root) + strlen(p) < sizeof buf) {
-        strcpy(buf, root);
-        strcat(buf, p);
-        if (!lstat(buf, &(struct stat){0})) return buf;   /* links count */
-        /* a new file goes in the tree if its folder is there */
-        char *slash = strrchr(buf, '/');
-        if (slash > buf + strlen(root)) {
-            struct stat dir;
-            *slash = 0;
-            int inside = !stat(buf, &dir) && S_ISDIR(dir.st_mode);
-            *slash = '/';
-            if (inside) return buf;
+    if (!root || p[0] != '/' || !p[1] || strlen(p) >= 1024) return p;
+    size_t base = strlen(root), len = base;
+    int links = 0;
+    if (base >= 1024) return p;
+    strcpy(rest, p);
+    strcpy(out, root);
+
+    for (char *at = rest; *at;) {
+        at += strspn(at, "/");
+        size_t n = strcspn(at, "/");
+        if (!n) break;
+        char *next = at + n;
+        int last = !next[strspn(next, "/")];
+        if (n == 1 && at[0] == '.') { at = next; continue; }
+        if (n == 2 && at[0] == '.' && at[1] == '.') {   /* never above the root */
+            while (len > base && out[--len] != '/') { }
+            out[len] = 0;
+            at = next;
+            continue;
         }
+        if (len + n + 2 >= sizeof out) return p;
+        out[len] = '/';
+        memcpy(out + len + 1, at, n);
+        out[len + 1 + n] = 0;
+        if (lstat(out, &st)) {
+            /* missing: a new file goes in the tree if its folder is there */
+            if (last && (links || len > base)) return out;
+            return p;
+        }
+        if (S_ISLNK(st.st_mode) && (!last || follow)) {
+            ssize_t got = readlink(out, link, sizeof link - 1);
+            if (got < 0 || ++links > 32 || got + strlen(next) >= sizeof rest) return p;
+            link[got] = 0;
+            char joined[2048];
+            snprintf(joined, sizeof joined, "%s%s", link, next);
+            strcpy(rest, joined);
+            at = rest;
+            if (link[0] == '/') len = base;             /* the tree's root */
+            out[len] = 0;
+            continue;
+        }
+        len += n + 1;
+        at = next;
     }
-    return p;
+    return out;
 }
+
+const char *host_path(const char *p) { return map_path(p, 0); }
+const char *host_path_follow(const char *p) { return map_path(p, 1); }
 
 static void put16(uint8_t *p, uint32_t v) { p[0] = v >> 8; p[1] = v; }
 
@@ -307,7 +345,7 @@ int darwin_syscall(ppc_cpu *c)
         uint32_t n = 0;                         /* find the NUL, byte by byte */
         while (n < 1023 && guest_ok(c, r[3] + n, 1) && *guest_ptr(c, r[3] + n)) n++;
         if (!guest_ok(c, r[3], n + 1) || *guest_ptr(c, r[3] + n)) { err = D_EFAULT; break; }
-        int fd = open(host_path((const char *)guest_ptr(c, r[3])), open_flags(r[4]),
+        int fd = open(host_path_follow((const char *)guest_ptr(c, r[3])), open_flags(r[4]),
                       r[5] & 07777);
         if (fd < 0) err = guest_errno(errno); else ret = fd;
         break;
@@ -330,7 +368,7 @@ int darwin_syscall(ppc_cpu *c)
         const char *path = guest_str(c, r[3]);
         struct stat st;
         if (!path) { err = D_EFAULT; break; }
-        path = host_path(path);
+        path = number == 190 ? host_path(path) : host_path_follow(path);
         if (number == 33) { if (access(path, r[4])) err = guest_errno(errno); }
         else if (number == 188 ? stat(path, &st) : lstat(path, &st)) err = guest_errno(errno);
         else err = put_stat(c, r[4], &st);
@@ -341,7 +379,7 @@ int darwin_syscall(ppc_cpu *c)
         const char *path = number == 281 ? NULL : guest_str(c, r[3]);
         if (number != 281 && !path) { err = D_EFAULT; break; }
         if (number == 281 ? fstat(r[3], &st)
-            : number == 279 ? stat(host_path(path), &st) : lstat(host_path(path), &st))
+            : number == 279 ? stat(host_path_follow(path), &st) : lstat(host_path(path), &st))
             err = guest_errno(errno);
         else err = put_stat(c, r[4], &st);
         if (!err && r[6] && guest_ok(c, r[6], 4)) put32(guest_ptr(c, r[6]), 0);
@@ -388,7 +426,7 @@ int darwin_syscall(ppc_cpu *c)
     case 12: {                                          /* chdir */
         const char *path = guest_str(c, r[3]);
         if (!path) err = D_EFAULT;
-        else if (chdir(host_path(path))) err = guest_errno(errno);
+        else if (chdir(host_path_follow(path))) err = guest_errno(errno);
         break;
     }
     case 13:                                            /* fchdir */

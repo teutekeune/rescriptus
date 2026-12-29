@@ -83,7 +83,7 @@ static int do_exec(ppc_cpu *c, uint32_t path_at, uint32_t argv_at, uint32_t env_
     int envc = env_at ? read_vector(c, env_at, env, MAX_ARGS - 2) : 0;
     if (!path || argc < 0 || envc < 0) return EFAULT;
 
-    snprintf(first, sizeof first, "%s", host_path(path));
+    snprintf(first, sizeof first, "%s", host_path_follow(path));
     int kind = classify(first, line, sizeof line);
     if (kind < 0) return -kind;
 
@@ -95,7 +95,7 @@ static int do_exec(ppc_cpu *c, uint32_t path_at, uint32_t argv_at, uint32_t env_
         char *arg = p + strcspn(p, " \t");
         if (*arg) *arg++ = 0;
         arg += strspn(arg, " \t");
-        snprintf(interp, sizeof interp, "%s", host_path(p));
+        snprintf(interp, sizeof interp, "%s", host_path_follow(p));
         static char unused[8];
         kind = classify(interp, unused, sizeof unused);
         if (kind < 0) return -kind;
@@ -275,7 +275,8 @@ int process_syscall(ppc_cpu *c, uint32_t number, int64_t *ret, int *err)
         static char a[1100];
         const char *p = guest_str(c, r[3]), *q = NULL;
         if (!p) { e = EFAULT; break; }
-        snprintf(a, sizeof a, "%s", number == 57 ? p : host_path(p));
+        snprintf(a, sizeof a, "%s", number == 57 ? p
+                 : number == 15 ? host_path_follow(p) : host_path(p));
         if (number == 9 || number == 57 || number == 128) {
             if (!(q = guest_str(c, r[4]))) { e = EFAULT; break; }
             q = host_path(q);
