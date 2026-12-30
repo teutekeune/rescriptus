@@ -12,6 +12,7 @@ CF="-target armv7-apple-ios8.0 -mcpu=cortex-a9 -O2 -std=gnu11 -ffreestanding -fb
 for f in src/*.c third_party/ptolemy/*.c; do clang $CF -c $f -o $O/$(basename $f .c).o; done
 clang $CF -Isrc -c bench/bench.c -o $O/bench.o
 clang $CF -c ios/portprobe.c -o $O/portprobe.o
+clang $CF -c ios/fill.c -o $O/fill.o
 
 # A link-time stand-in for libSystem: just the names we import. The device's
 # real /usr/lib/libSystem.B.dylib is what gets loaded.
@@ -37,8 +38,9 @@ d = open(p, "rb").read()
 assert d.count(old) == 1
 open(p, "wb").write(d.replace(old, new.ljust(len(old), b"\0")))
 PY
-$LD64 -arch armv7 -ios_version_min 8.0 -pie $(ls $O/*.o | grep -v -e '/bench\.o' -e '/portprobe\.o') $O/libSystem.B.dylib -o $O/ppcrun
-$LD64 -arch armv7 -ios_version_min 8.0 -pie $(ls $O/*.o | grep -v -e '/main\.o' -e '/macho\.o' -e '/syscall\.o' -e '/mach\.o' -e '/process\.o' -e '/ports\.o' -e '/nameserver\.o' -e '/signals\.o' -e '/gmem\.o' -e '/threads\.o' -e '/portprobe\.o') \
+$LD64 -arch armv7 -ios_version_min 8.0 -pie $(ls $O/*.o | grep -v -e '/bench\.o' -e '/portprobe\.o' -e '/fill\.o') $O/libSystem.B.dylib -o $O/ppcrun
+$LD64 -arch armv7 -ios_version_min 8.0 -pie $(ls $O/*.o | grep -v -e '/main\.o' -e '/macho\.o' -e '/syscall\.o' -e '/mach\.o' -e '/process\.o' -e '/ports\.o' -e '/nameserver\.o' -e '/signals\.o' -e '/gmem\.o' -e '/threads\.o' -e '/portprobe\.o' -e '/fill\.o') \
       $O/libSystem.B.dylib -o $O/ppcbench
 $LD64 -arch armv7 -ios_version_min 8.0 -pie $O/portprobe.o $O/libSystem.B.dylib -o $O/portprobe
-echo "built $O/ppcrun, $O/ppcbench and $O/portprobe"
+$LD64 -arch armv7 -ios_version_min 8.0 -pie $O/fill.o $O/libSystem.B.dylib -o $O/fill
+echo "built $O/fill, $O/ppcrun, $O/ppcbench and $O/portprobe"
