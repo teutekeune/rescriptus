@@ -20,6 +20,7 @@
 #include "syscall.h"
 #include "ports.h"
 #include "signals.h"
+#include "threads.h"
 uint32_t mach_reply_port(void);
 
 #define PAGE  4096u
@@ -332,9 +333,16 @@ int darwin_syscall(ppc_cpu *c)
      * Port names are made up: nothing can be sent to them yet. */
     switch ((int32_t)r[0]) {
     case -26: r[3] = ports_on ? mach_reply_port() : 0x103; return -1;
-    case -27: r[3] = ports_on ? FAKE_THREAD : 0x203; return -1;  /* thread_self */
+    case -27: r[3] = threads_self(); return -1;  /* thread_self */
     case -28: r[3] = ports_on ? FAKE_TASK : 0x303; return -1;    /* task_self */
     case -29: r[3] = ports_on ? FAKE_HOST : 0x403; return -1;    /* host_self */
+    case -33: case -34: case -35: case -36: case -37: case -38: case -39:
+        r[3] = semaphore_trap(-(int)r[0], &r[3]);
+        return -1;
+    case -59: case -60: case -61:                       /* give up the processor */
+        threads_yield();
+        r[3] = 0;
+        return -1;
     case -89:                               /* mach_timebase_info: 40 ns a tick */
         if (!guest_ok(c, r[3], 8)) { r[3] = 1; return -1; }
         put32(guest_ptr(c, r[3]), 40);
@@ -369,8 +377,9 @@ int darwin_syscall(ppc_cpu *c)
         return (int)r[3];
     case 3: case 4: {                                   /* read, write */
         if (!guest_ok(c, r[4], r[5])) { err = D_EFAULT; break; }
-        ssize_t n = number == 3 ? read(r[3], guest_ptr(c, r[4]), r[5])
-                              : write(r[3], guest_ptr(c, r[4]), r[5]);
+        ssize_t n;
+        BLOCKING(n = number == 3 ? read(r[3], guest_ptr(c, r[4]), r[5])
+                                 : write(r[3], guest_ptr(c, r[4]), r[5]));
         if (n < 0) err = guest_errno(errno); else ret = n;
         break;
     }

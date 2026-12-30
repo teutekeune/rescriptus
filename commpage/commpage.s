@@ -56,14 +56,19 @@ cas32:
  b 1b
 2: li 3,0
  blr
-.org 0x260                   # spin_lock(lock): one thread, so no yield
-1: lwarx 4,0,3
+.org 0x260                   # spin_lock(lock): yield while it is held
+ mr 5,3
+1: lwarx 4,0,5
  cmpwi 4,0
- bne 1b
+ bne 2f
  li 6,-1
- stwcx. 6,0,3
+ stwcx. 6,0,5
  bne 1b
  blr
+2: li 0,-59                  # swtch_pri
+ li 3,0
+ sc
+ b 1b
 .org 0x2a0                   # spin_unlock
  li 4,0
  stw 4,0(3)
@@ -97,6 +102,8 @@ cas32:
  sc
  blr
 .org 0x5c0                   # relinquish
+ li 0,-60
+ sc
  blr
 .org 0x600                   # bzero(ptr, len)
  li 5,0

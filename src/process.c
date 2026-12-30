@@ -34,6 +34,7 @@ struct sockaddr_un { uint8_t sun_len, sun_family; char sun_path[104]; };
 #include "syscall.h"
 #include "ports.h"
 #include "signals.h"
+#include "threads.h"
 
 #define MAX_ARGS 1024
 
@@ -230,7 +231,7 @@ int kevent(int, const struct hkevent *, int, struct hkevent *, int,
 static int do_kevent(ppc_cpu *c, int64_t *ret)
 {
     uint32_t *r = c->gpr;
-    static struct hkevent in[MAX_KEVENTS], out[MAX_KEVENTS];
+    struct hkevent in[MAX_KEVENTS], out[MAX_KEVENTS];  /* one set per thread */
     struct htimespec ts;
     int nin = (int)r[5], nout = (int)r[7];
     if (nin < 0 || nin > MAX_KEVENTS || nout < 0) return EINVAL;
@@ -252,7 +253,8 @@ static int do_kevent(ppc_cpu *c, int64_t *ret)
         ts.tv_sec = (int32_t)be32(guest_ptr(c, r[8]));
         ts.tv_nsec = (int32_t)be32(guest_ptr(c, r[8] + 4));
     }
-    int got = kevent((int)r[3], in, nin, out, nout, r[8] ? &ts : NULL);
+    int got;
+    BLOCKING(got = kevent((int)r[3], in, nin, out, nout, r[8] ? &ts : NULL));
     if (got < 0) return errno;
     for (int i = 0; i < got; i++) {
         uint8_t *p = guest_ptr(c, r[6] + KEVENT_SIZE * i);
@@ -301,7 +303,7 @@ int process_syscall(ppc_cpu *c, uint32_t number, int64_t *ret, int *err)
         if (pid < 0) { e = errno; break; }
         *ret = pid ? pid : getppid();
         r[4] = pid == 0;                        /* libc tells them apart by r4 */
-        if (!pid) signals_child();
+        if (!pid) { signals_child(); threads_child(c); }
         /* a MAP_JIT region may not survive fork: the child gets its own */
         if (!pid && jit_init(4u << 20)) _exit(127);
         break;
@@ -310,7 +312,8 @@ int process_syscall(ppc_cpu *c, uint32_t number, int64_t *ret, int *err)
         int host = (r[5] & 1 ? WNOHANG : 0) | (r[5] & 2 ? WUNTRACED : 0);
         if (r[4] && !guest_ok(c, r[4], 4)) { e = EFAULT; break; }
         if (r[6] && !guest_ok(c, r[6], 72)) { e = EFAULT; break; }
-        pid_t pid = waitpid((int)r[3], &status, host);
+        pid_t pid;
+        BLOCKING(pid = waitpid((int)r[3], &status, host));
         if (pid < 0) { e = errno; break; }
         if (r[4] && pid) put32(guest_ptr(c, r[4]), status_to_guest(status));
         if (r[6]) memset(guest_ptr(c, r[6]), 0, 72);    /* rusage: not kept */
@@ -387,7 +390,12 @@ int process_syscall(ppc_cpu *c, uint32_t number, int64_t *ret, int *err)
         break;
     }
     case 123: if (fchown(r[3], r[4], r[5])) e = errno; break;
-    case 131: if (flock(r[3], r[4])) e = errno; break;
+    case 131: {
+        int failed;
+        BLOCKING(failed = flock(r[3], r[4]));
+        if (failed) e = errno;
+        break;
+    }
     case 96: if (setpriority(r[3], r[4], (int)r[5])) e = errno; break;
     case 135:                                           /* socketpair */
         if (!guest_ok(c, r[6], 8)) { e = EFAULT; break; }
@@ -404,8 +412,10 @@ int process_syscall(ppc_cpu *c, uint32_t number, int64_t *ret, int *err)
     case 98: case 104: {                                /* connect, bind */
         struct sockaddr_un a;
         if ((e = get_sockaddr(c, r[4], r[5], &a))) break;
-        if (number == 98 ? connect(r[3], (void *)&a, sizeof a)
-                         : bind(r[3], (void *)&a, sizeof a)) e = errno;
+        int failed;
+        BLOCKING(failed = number == 98 ? connect(r[3], (void *)&a, sizeof a)
+                                       : bind(r[3], (void *)&a, sizeof a));
+        if (failed) e = errno;
         break;
     }
     case 106: if (listen(r[3], r[4])) e = errno; break;
@@ -413,7 +423,8 @@ int process_syscall(ppc_cpu *c, uint32_t number, int64_t *ret, int *err)
         if ((r[4] || r[5]) && !guest_ok(c, r[5], 4)) { e = EFAULT; break; }
         uint32_t room = r[4] ? be32(guest_ptr(c, r[5])) : 0;
         if (r[4] && !guest_ok(c, r[4], room)) { e = EFAULT; break; }
-        int fd = accept(r[3], NULL, NULL);
+        int fd;
+        BLOCKING(fd = accept(r[3], NULL, NULL));
         if (fd < 0) { e = errno; break; }
         if (r[4]) {                     /* the peer is reported as unnamed */
             static const uint8_t peer[2] = { 2, 1 };
@@ -454,8 +465,9 @@ int process_syscall(ppc_cpu *c, uint32_t number, int64_t *ret, int *err)
             tv.tv_sec = be32(guest_ptr(c, r[7]));
             tv.tv_usec = be32(guest_ptr(c, r[7] + 4));
         }
-        int got = select(n, r[4] ? &set[0] : NULL, r[5] ? &set[1] : NULL,
-                         r[6] ? &set[2] : NULL, r[7] ? &tv : NULL);
+        int got;
+        BLOCKING(got = select(n, r[4] ? &set[0] : NULL, r[5] ? &set[1] : NULL,
+                         r[6] ? &set[2] : NULL, r[7] ? &tv : NULL));
         if (got < 0) { e = errno; break; }
         for (int k = 0; k < 3; k++) {
             if (!r[4 + k]) continue;

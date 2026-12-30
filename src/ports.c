@@ -11,6 +11,8 @@
 #include "gmem.h"
 #include "syscall.h"
 #include "ports.h"
+#include "threads.h"
+#include <errno.h>
 #include "hostmach.h"
 
 #define LIFELINE 250                /* the name server exits when all copies close */
@@ -67,7 +69,7 @@ static uint32_t send_msg(ppc_cpu *c, uint32_t at, uint32_t option, uint32_t size
             if (dealloc && bytes) { release[nrelease].at = a; release[nrelease++].len = bytes; }
         }
     }
-    ret = mach_msg(w, SEND | (option & SEND_TIMEOUT), size, 0, 0, timeout, 0);
+    BLOCKING(ret = mach_msg(w, SEND | (option & SEND_TIMEOUT), size, 0, 0, timeout, 0));
     if (!ret)
         for (int i = 0; i < nrelease; i++) darwin_vm_free(c, release[i].at, release[i].len);
 out:
@@ -84,7 +86,8 @@ static uint32_t receive_msg(ppc_cpu *c, uint32_t at, uint32_t option, uint32_t m
     uint32_t *w = calloc(1, max + 8);
     if (!w) return 0x10004008;
     /* keep timeout, large and trailer options */
-    uint32_t ret = mach_msg(w, RCV | (option & 0xFF000104), 0, max, name, timeout, 0);
+    uint32_t ret;
+    BLOCKING(ret = mach_msg(w, RCV | (option & 0xFF000104), 0, max, name, timeout, 0));
     if (ret) {
         if (ret == 0x10004004) put32(guest_ptr(c, at + 4), w[1]);   /* TOO_LARGE */
         free(w);

@@ -22,3 +22,4 @@ pid_t tcgetpgrp(int); int tcsetpgrp(int, pid_t);
 _Noreturn void _exit(int);
 int gethostname(char *, size_t);
 int ftruncate(int, off_t);
+int usleep(unsigned int);

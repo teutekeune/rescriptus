@@ -14,6 +14,11 @@ $P-as ../smc.s -o smc.o && $P-ld -Ttext=0x100000 smc.o -o smc.elf || exit 1
 $P-objcopy -O binary smc.elf smc.bin
 qemu-arm ../../ppcrun smc.bin; have=$?
 [ $have = 42 ] || { echo "smc: want 42, got $have"; fail=$((fail+1)); }
+# guest threads and Mach semaphores
+$P-as -mregnames -a32 -mbig ../threads.s -o threads.o && $P-ld -Ttext=0x100000 threads.o -o threads.elf || exit 1
+$P-objcopy -O binary threads.elf threads.bin
+timeout 30 qemu-arm ../../ppcrun threads.bin; have=$?
+[ $have = 42 ] || { echo "threads: want 42, got $have"; fail=$((fail+1)); }
 # static Mach-O loading, thin and fat
 $P-as ../hello.s -o hello.o && $P-ld -Ttext=0x2000 hello.o -o hello.elf || exit 1
 $P-objcopy -O binary hello.elf hello.bin

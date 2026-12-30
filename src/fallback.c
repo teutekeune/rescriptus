@@ -62,6 +62,12 @@ static uint32_t host_keep_denormals(void)
     return old;
 }
 
+void fallback_unreserve(ppc_cpu *g)
+{
+    CPU *c = g->fallback;
+    if (c) c->reserve = 0;
+}
+
 int fallback_step(ppc_cpu *g)
 {
     CPU *c = g->fallback;

@@ -11,6 +11,7 @@
 #include "gmem.h"
 #include "syscall.h"
 #include "signals.h"
+#include "threads.h"
 
 #define SA_RESTART_D 0x2
 #define SA_RESETHAND_D 0x4
@@ -24,7 +25,6 @@
 #define FS (SS + 160)
 #define FRAME (FS + 264)
 
-static ppc_cpu *cpu;
 static volatile uint32_t pending;
 static uint32_t blocked, saved_mask;
 static int in_suspend;
@@ -62,7 +62,7 @@ static void on_signal(int host)
 {
     uint32_t s = to_guest(host);
     __atomic_or_fetch(&pending, 1u << s, __ATOMIC_SEQ_CST);
-    jit_interrupt(cpu);
+    threads_interrupt();
 }
 
 static void set_host(uint32_t s, void (*fn)(int))
@@ -75,7 +75,7 @@ static void set_host(uint32_t s, void (*fn)(int))
 
 void signals_init(ppc_cpu *c)
 {
-    cpu = c;
+    (void)c;
     for (uint32_t s = 1; s < 32; s++) {
         struct sigaction a;
         if (catchable(s) && !sigaction(host_of[s], NULL, &a) && a.sa_handler == SIG_IGN)
@@ -214,7 +214,9 @@ int signal_syscall(ppc_cpu *c, uint32_t number, int64_t *ret, int *err)
         in_suspend = 1;
         sigfillset(&all);                   /* no gap between test and sleep */
         sigprocmask(SIG_BLOCK, &all, &old);
+        gthread *me = threads_leave();
         while (!ready()) sigsuspend(&old);
+        threads_enter(me);
         sigprocmask(SIG_SETMASK, &old, NULL);
         e = EINTR;                  /* the frame restores the saved mask */
         break;

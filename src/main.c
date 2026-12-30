@@ -6,6 +6,7 @@
 #include "syscall.h"
 #include "ports.h"
 #include "signals.h"
+#include "threads.h"
 #include "gmem.h"
 #include "commpage.h"
 
@@ -53,21 +54,11 @@ int main(int argc, char **argv)
         if (gmem_map(&cpu, 0xFFFF8000u, 0x8000)) { fprintf(stderr, "commpage\n"); return 2; }
         memcpy(guest_ptr(&cpu, 0xFFFF8000u), commpage, sizeof commpage);
     }
+    threads_init(&cpu);
     signals_init(&cpu);
     darwin_init(MEM_SIZE, cpu.image_end, getenv("RC_ROOT"));
 
-    for (;;) {
-        int status = signals_deliver(&cpu);
-        if (status >= 0) return status;
-        int why = jit_run(&cpu);
-        if (why == EXIT_INTERRUPT) continue;    /* deliver at the top */
-        if (why != EXIT_SYSCALL) {
-            fprintf(stderr, "%s %08x at %08x\n",
-                    why == EXIT_TRAP ? "trap" : "unsupported instruction",
-                    guest_ok(&cpu, cpu.pc, 4) ? be32(guest_ptr(&cpu, cpu.pc)) : 0, cpu.pc);
-            return 3;
-        }
-        status = darwin_syscall(&cpu);
-        if (status >= 0) return status;
-    }
+    int status = threads_run(&cpu);
+    if (status < 0) { threads_wait_all(); status = 0; }
+    return status;
 }

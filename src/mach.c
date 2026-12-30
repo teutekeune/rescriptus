@@ -5,6 +5,7 @@
 #include "gmem.h"
 #include "syscall.h"
 #include "ports.h"
+#include "threads.h"
 #include "hostmach.h"
 
 #define MIG_BAD_ID (-303)
@@ -94,8 +95,52 @@ uint32_t mach_message(ppc_cpu *c, uint32_t msg, uint32_t rcv_size)
     case 3410:      /* task_set_special_port: without RC_PORTS, nothing to set */
     case 3206:                                      /* mach_port_deallocate */
         break;
+    case 3411:                                      /* thread_create: suspended */
+    case 3412: {                                    /* thread_create_running */
+        uint32_t state[40] = {0}, name;
+        if (id == 3412) {                           /* flavor, count, state */
+            if (arg[0] != 1 || arg[1] != 40 || !guest_ok(c, msg, 200)) { ret = 4; break; }
+            for (int i = 0; i < 40; i++) state[i] = be32(m + 40 + 4 * i);
+        }
+        if (!(name = threads_create(id == 3412 ? state : NULL, id == 3411))) {
+            ret = 6;                                /* RESOURCE_SHORTAGE */
+            break;
+        }
+        if (rcv_size < 40 || !guest_ok(c, msg, 40)) return 0x10004004;
+        put32(m, 0x80001200); put32(m + 4, 40); put32(m + 8, 0);
+        put32(m + 12, local); put32(m + 16, 0); put32(m + 20, id + 100);
+        put32(m + 24, 1); put32(m + 28, name); put32(m + 32, 0);
+        put32(m + 36, 0x1100);
+        return 0;
+    }
+    case 3600:                                      /* thread_terminate */
+        if (threads_terminate(be32(m + 8))) ret = 4;
+        break;
+    case 3604: {                                    /* thread_set_state */
+        uint32_t state[40];
+        if (arg[0] != 1 || arg[1] != 40 || !guest_ok(c, msg, 200)) { ret = 4; break; }
+        for (int i = 0; i < 40; i++) state[i] = be32(m + 40 + 4 * i);
+        if (threads_set_state(be32(m + 8), state)) ret = 4;
+        break;
+    }
+    case 3606:                                      /* thread_resume */
+        if (threads_resume(be32(m + 8))) ret = 4;
+        break;
+    case 3419:                                      /* semaphore_destroy */
+        if (!guest_ok(c, msg, 40)) { ret = 4; break; }
+        semaphore_free(be32(m + 28));               /* a port descriptor */
+        break;
+    case 3418:                                      /* semaphore_create */
+        if (rcv_size < 40 || !guest_ok(c, msg, 40)) return 0x10004004;
+        {
+            uint32_t name = semaphore_new((int)arg[1]);
+            put32(m, 0x80001200); put32(m + 4, 40); put32(m + 8, 0);
+            put32(m + 12, local); put32(m + 16, 0); put32(m + 20, id + 100);
+            put32(m + 24, 1); put32(m + 28, name); put32(m + 32, 0);
+            put32(m + 36, 0x1100);
+        }
+        return 0;
     case 205: case 206:                            /* host io master, clock port */
-    case 3418: case 3419:                          /* semaphore create/destroy */
     case 3409:                                      /* task_get_special_port */
         if (rcv_size < 40 || !guest_ok(c, msg, 40)) return 0x10004004;
         put32(m, 0x80001200); put32(m + 4, 40); put32(m + 8, 0);
