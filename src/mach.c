@@ -25,10 +25,32 @@ static unsigned next_iterator;
 #define IO_CONNECT 0xF3000200u      /* + which object was opened */
 #define IO_ROOT 0xF3000300u
 #define IO_NOT_FOUND 0xE00002F0u
-#define IO_SHMEM (64u << 10)        /* what a map_memory request gets */
+#define IO_SHMEM (64u << 10)        /* what most map_memory requests get */
 
-/* io_connect_method_*: answer success, with every output zero. The log says
- * which selectors are used, so real values can be filled in one at a time. */
+/* the screen that is offered to the guest: the iPad mini's, 32-bit xRGB */
+#define FB_WIDTH  768
+#define FB_HEIGHT 1024
+#define FB_BYTES  (FB_WIDTH * FB_HEIGHT * 4u)
+
+/* IOPixelInformation, as Tiger's IOFBGetPixelInformation expects it */
+static void pixel_information(uint8_t *p)
+{
+    memset(p, 0, 172);
+    put32(p, FB_WIDTH * 4);                     /* bytes per row */
+    put32(p + 8, 32);                           /* bits per pixel */
+    put32(p + 12, 2);                           /* direct RGB */
+    put32(p + 16, 3);                           /* components */
+    put32(p + 20, 8);                           /* bits each */
+    put32(p + 24, 0x00FF0000);
+    put32(p + 28, 0x0000FF00);
+    put32(p + 32, 0x000000FF);
+    memcpy(p + 88, "--------RRRRRRRRGGGGGGGGBBBBBBBB", 32);
+    put32(p + 156, FB_WIDTH);
+    put32(p + 160, FB_HEIGHT);
+}
+
+/* io_connect_method_*: answer success. Outputs are zero except where filled in
+ * below; the log says which selectors are used. */
 static uint32_t connect_method(ppc_cpu *c, uint32_t msg, uint32_t rcv_size)
 {
     if (!guest_ok(c, msg, 40)) return 0x10000003;
@@ -52,6 +74,11 @@ static uint32_t connect_method(ppc_cpu *c, uint32_t msg, uint32_t rcv_size)
     memset(m, 0, size);
     put32(m, 0x1200); put32(m + 4, size); put32(m + 12, local); put32(m + 20, id + 100);
     if (size > 36) put32(m + 36, out);
+    if (to == IO_CONNECT) {                     /* the framebuffer */
+        if (id == 2822 && selector == 2 && out == 2) put32(m + 40, 1);  /* mode 1, depth 0 */
+        if (id == 2823 && selector == 1 && out == 172) pixel_information(m + 40);
+        /* selector 8, the aperture's offset into VRAM, is right as zero */
+    }
     return 0;
 }
 
@@ -129,15 +156,23 @@ uint32_t mach_message(ppc_cpu *c, uint32_t msg, uint32_t rcv_size)
         rc_log("IOKit open %x, type %u\n", object, guest_ok(c, msg + 48, 4) ? be32(m + 48) : 0);
         return reply_port(c, msg, rcv_size, IO_CONNECT + (object & 0xFF));
     }
+    case 2817: {                            /* io_connect_get_service */
+        uint32_t which = be32(m + 8) - IO_CONNECT;
+        if (which > 1) { ret = 4; break; }
+        return reply_port(c, msg, rcv_size, IO_FRAMEBUFFER + which);
+    }
     case 2816: case 2818: case 2853:        /* close, notification port, unmap */
         rc_log("IOKit call %u on %x\n", id, be32(m + 8));
         break;
     case 2819: {        /* io_connect_map_memory: port, NDR, type, at, size, options */
         if (!guest_ok(c, msg, 64)) { ret = 4; break; }
-        uint32_t at = 0;
-        rc_log("IOKit map memory type %u on %x\n", be32(m + 48), be32(m + 8));
-        if (darwin_vm_allocate(c, &at, IO_SHMEM, 0)) { ret = KERN_NO_SPACE; break; }
-        out[0] = at; out[1] = IO_SHMEM; size = 44;
+        uint32_t at = 0, type = be32(m + 48);
+        /* type 0 on the framebuffer is the screen itself */
+        uint32_t len = be32(m + 8) == IO_CONNECT && type == 0 ? FB_BYTES : IO_SHMEM;
+        if (darwin_vm_allocate(c, &at, len, 0)) { ret = KERN_NO_SPACE; break; }
+        rc_log("IOKit map memory type %u on %x: %u bytes at %x\n", type, be32(m + 8),
+               len, at);
+        out[0] = at; out[1] = len; size = 44;
         break;
     }
     case 2822: case 2823: case 2824: case 2825:
@@ -266,7 +301,8 @@ uint32_t mach_message(ppc_cpu *c, uint32_t msg, uint32_t rcv_size)
         break;
     case 3803:                                      /* vm_protect: not enforced */
         break;
-    case 3812: {                                    /* vm_map, anonymous only */
+    case 3812: case 3826: {                         /* vm_map(_64), anonymous only */
+        /* the 64-bit form differs only after the flags, in the offset */
         if (!guest_ok(c, msg, 64) || be32(m + 28)) { ret = 4; break; }
         uint32_t at = be32(m + 48);
         if (darwin_vm_allocate(c, &at, be32(m + 52), !(be32(m + 60) & 1)))
