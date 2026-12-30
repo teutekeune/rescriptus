@@ -11,6 +11,63 @@
 #define MIG_BAD_ID (-303)
 #define KERN_NO_SPACE 3
 
+/* The start of a fake IOKit (device.defs, subsystem 2800). Object names are
+ * above 0xF0000000, so messages to them come back here. There are two objects
+ * so far: the input system and a framebuffer. */
+#define IO_ITERATOR 0xF3000000u     /* + slot */
+#define IO_FRAMEBUFFER 0xF3000100u
+#define IO_HIDSYSTEM 0xF3000101u
+#define IO_NO_DEVICE 0xE00002C0u
+#define IO_ITERATORS 64
+static struct { uint32_t object; int left; } iterators[IO_ITERATORS];
+static unsigned next_iterator;
+
+#define IO_CONNECT 0xF3000200u      /* + which object was opened */
+#define IO_ROOT 0xF3000300u
+#define IO_NOT_FOUND 0xE00002F0u
+#define IO_SHMEM (64u << 10)        /* what a map_memory request gets */
+
+/* io_connect_method_*: answer success, with every output zero. The log says
+ * which selectors are used, so real values can be filled in one at a time. */
+static uint32_t connect_method(ppc_cpu *c, uint32_t msg, uint32_t rcv_size)
+{
+    if (!guest_ok(c, msg, 40)) return 0x10000003;
+    uint8_t *m = guest_ptr(c, msg);
+    uint32_t local = be32(m + 12), id = be32(m + 20), to = be32(m + 8);
+    uint32_t selector = be32(m + 32), in = be32(m + 36), at = 40;
+    /* the output count follows the input: words, or bytes padded to words */
+    if (in > 4096) return 0x10000003;
+    at += id == 2825 ? (in + 3) & ~3u : 4 * in;
+    if (id == 2824) {                   /* scalars then a structure: no outputs */
+        rc_log("IOKit method %u on %x: selector %u, %u scalars in\n", id, to, selector, in);
+        at = 0;
+    }
+    uint32_t out = 0, size = 36;
+    if (at) {
+        if (!guest_ok(c, msg + at, 4) || (out = be32(m + at)) > 4096) return 0x10000003;
+        rc_log("IOKit method %u on %x: selector %u, %u in, %u out\n", id, to, selector, in, out);
+        size = 40 + (id == 2822 ? 4 * out : (out + 3) & ~3u);
+    }
+    if (rcv_size < size || !guest_ok(c, msg, size)) return 0x10004004;
+    memset(m, 0, size);
+    put32(m, 0x1200); put32(m + 4, size); put32(m + 12, local); put32(m + 20, id + 100);
+    if (size > 36) put32(m + 36, out);
+    return 0;
+}
+
+/* a reply that carries one port */
+static uint32_t reply_port(ppc_cpu *c, uint32_t msg, uint32_t rcv_size, uint32_t name)
+{
+    if (rcv_size < 40 || !guest_ok(c, msg, 40)) return 0x10004004;
+    uint8_t *m = guest_ptr(c, msg);
+    uint32_t local = be32(m + 12), id = be32(m + 20);
+    put32(m, 0x80001200); put32(m + 4, 40); put32(m + 8, 0);
+    put32(m + 12, local); put32(m + 16, 0); put32(m + 20, id + 100);
+    put32(m + 24, 1); put32(m + 28, name); put32(m + 32, 0);
+    put32(m + 36, 0x1100);                      /* MOVE_SEND */
+    return 0;
+}
+
 /* returns the trap's result: 0, or a mach_msg error */
 uint32_t mach_message(ppc_cpu *c, uint32_t msg, uint32_t rcv_size)
 {
@@ -59,6 +116,56 @@ uint32_t mach_message(ppc_cpu *c, uint32_t msg, uint32_t rcv_size)
     }
 
     switch (id) {
+    case 2802: case 2803: {                 /* io_iterator_next, _reset */
+        uint32_t i = be32(m + 8) - IO_ITERATOR;
+        if (i >= IO_ITERATORS) { ret = 4; break; }
+        if (id == 2803) { iterators[i].left = !!iterators[i].object; break; }
+        if (!iterators[i].left) { ret = IO_NO_DEVICE; break; }
+        iterators[i].left--;
+        return reply_port(c, msg, rcv_size, iterators[i].object);
+    }
+    case 2815: {                            /* io_service_open */
+        uint32_t object = be32(m + 8);
+        rc_log("IOKit open %x, type %u\n", object, guest_ok(c, msg + 48, 4) ? be32(m + 48) : 0);
+        return reply_port(c, msg, rcv_size, IO_CONNECT + (object & 0xFF));
+    }
+    case 2816: case 2818: case 2853:        /* close, notification port, unmap */
+        rc_log("IOKit call %u on %x\n", id, be32(m + 8));
+        break;
+    case 2819: {        /* io_connect_map_memory: port, NDR, type, at, size, options */
+        if (!guest_ok(c, msg, 64)) { ret = 4; break; }
+        uint32_t at = 0;
+        rc_log("IOKit map memory type %u on %x\n", be32(m + 48), be32(m + 8));
+        if (darwin_vm_allocate(c, &at, IO_SHMEM, 0)) { ret = KERN_NO_SPACE; break; }
+        out[0] = at; out[1] = IO_SHMEM; size = 44;
+        break;
+    }
+    case 2822: case 2823: case 2824: case 2825:
+        return connect_method(c, msg, rcv_size);
+    case 2827:                              /* io_registry_get_root_entry */
+        return reply_port(c, msg, rcv_size, IO_ROOT);
+    case 2805: case 2809: case 2812: {      /* a property or path by name */
+        uint32_t n = guest_ok(c, msg + 36, 4) ? be32(m + 36) : 0;
+        if (n && n <= 512 && guest_ok(c, msg + 40, n))
+            rc_log("IOKit %s on %x: %.*s\n", id == 2809 ? "path" : "property",
+                   be32(m + 8), (int)n, (char *)m + 40);
+        if (id == 2809) return reply_port(c, msg, rcv_size, 0);
+        ret = IO_NOT_FOUND;
+        break;
+    }
+    case 2804: {            /* io_service_get_matching_services(XML string) */
+        uint32_t n = guest_ok(c, msg + 36, 4) ? be32(m + 36) : 0;
+        if (!n || n > 512 || !guest_ok(c, msg + 40, n)) { ret = 4; break; }
+        char want[513];
+        memcpy(want, m + 40, n);
+        want[n] = 0;
+        rc_log("IOKit matching: %s\n", want);
+        unsigned i = next_iterator++ % IO_ITERATORS;
+        iterators[i].object = strstr(want, ">IOHIDSystem<") ? IO_HIDSYSTEM
+                            : strstr(want, ">IOFramebuffer<") ? IO_FRAMEBUFFER : 0;
+        iterators[i].left = !!iterators[i].object;
+        return reply_port(c, msg, rcv_size, IO_ITERATOR + i);
+    }
     case 200: {                             /* host_info: basic, priority */
         static const uint32_t basic[12] =
             { 1, 1, 512u << 20, 18, 10, 0, 1, 1, 1, 1, 0, 512u << 20 };
@@ -168,7 +275,7 @@ uint32_t mach_message(ppc_cpu *c, uint32_t msg, uint32_t rcv_size)
         break;
     }
     default:
-        rc_log("unimplemented mach message %u\n", id);
+        rc_log("unimplemented mach message %u to %x\n", id, be32(m + 8));
         ret = (uint32_t)MIG_BAD_ID;
     }
 

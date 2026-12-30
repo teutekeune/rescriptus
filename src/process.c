@@ -445,6 +445,10 @@ int process_syscall(ppc_cpu *c, uint32_t number, int64_t *ret, int *err)
         if (n < 0) e = errno; else *ret = n;
         break;
     }
+    case 124: if (fchmod(r[3], r[4])) e = errno; break;
+    /* setgroups: the guest's Mac group ids mean nothing on the host, so the
+     * emulator keeps its own and reports success */
+    case 80: break;
     case 95: if (fsync(r[3])) e = errno; break;
     case 93: {                                          /* select, up to 256 fds */
         fd_set set[3];

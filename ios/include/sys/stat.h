@@ -21,3 +21,4 @@ int chmod(const char *, mode_t), mkdir(const char *, mode_t);
 #define S_ISREG(m) (((m) & 0170000) == 0100000)
 #define S_ISDIR(m) (((m) & 0170000) == 0040000)
 #define S_ISLNK(m) (((m) & 0170000) == 0120000)
+int fchmod(int, mode_t);

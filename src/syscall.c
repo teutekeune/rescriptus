@@ -339,6 +339,21 @@ int darwin_syscall(ppc_cpu *c)
     case -33: case -34: case -35: case -36: case -37: case -38: case -39:
         r[3] = semaphore_trap(-(int)r[0], &r[3]);
         return -1;
+    case -43: {                 /* map_fd(fd, offset, &address, anywhere, size) */
+        uint32_t fd = r[3], pos = r[4], at_at = r[5], len = r[7], at = 0;
+        if (!guest_ok(c, at_at, 4)) { r[3] = 1; return -1; }
+        if (!r[6]) at = be32(guest_ptr(c, at_at));
+        if ((r[6] && darwin_vm_allocate(c, &at, len, 0)) || !guest_ok(c, at, len)) {
+            r[3] = 3;                                   /* KERN_NO_SPACE */
+            return -1;
+        }
+        ssize_t n = pread(fd, guest_ptr(c, at), len, pos);
+        if (n < 0) { r[3] = 4; return -1; }
+        jit_flush();                        /* the pages may have held code */
+        put32(guest_ptr(c, at_at), at);
+        r[3] = 0;
+        return -1;
+    }
     case -59: case -60: case -61:                       /* give up the processor */
         threads_yield();
         r[3] = 0;
