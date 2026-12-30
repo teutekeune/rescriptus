@@ -21,3 +21,4 @@ pid_t tcgetpgrp(int); int tcsetpgrp(int, pid_t);
 #define X_OK 1
 _Noreturn void _exit(int);
 int gethostname(char *, size_t);
+int ftruncate(int, off_t);

@@ -5,6 +5,7 @@
  * it returns to it with errno in r3. Guest paths are host paths: there is no
  * sandbox. Page protections are not enforced. */
 #include <errno.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <fcntl.h>
 #include <string.h>
@@ -12,6 +13,7 @@
 #include <unistd.h>
 #include <stdlib.h>
 #include <sys/stat.h>
+#include <sys/mman.h>
 #include <sys/time.h>
 #include <dirent.h>
 #include "gmem.h"
@@ -219,6 +221,10 @@ static int do_mmap(ppc_cpu *c, uint32_t *out)
     off_t pos = (off_t)((uint64_t)c->gpr[8] << 32 | c->gpr[9]);
     if (!len || (pos & (PAGE - 1))) return D_EINVAL;
     if (len > c->mem_size) return D_ENOMEM;
+    if ((flags & D_MAP_SHARED) && !(flags & (D_MAP_ANON | D_MAP_FIXED)) && c->map) {
+        int e = gmem_share(c, fd, pos, len, prot & 3, out);
+        return e ? guest_errno(e) : 0;
+    }
     /* a private copy cannot write changes back to a file */
     if ((flags & D_MAP_SHARED) && (prot & D_PROT_WRITE) && !(flags & D_MAP_ANON))
         return D_ENOTSUP;
@@ -282,6 +288,32 @@ void darwin_vm_free(ppc_cpu *c, uint32_t addr, uint32_t len)
     jit_flush_range(addr, len);
 }
 
+/* One line to RC_LOG, or stderr without it. The file is opened each time, so
+ * that a guest which daemonizes (closing or replacing its fds) cannot lose it. */
+void rc_log(const char *fmt, ...)
+{
+    char line[512];
+    int n = snprintf(line, sizeof line, "[%d] ", (int)getpid());
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(line + n, sizeof line - n, fmt, ap);
+    va_end(ap);
+    const char *path = getenv("RC_LOG");
+    int fd = path ? open(path, O_WRONLY | O_CREAT | O_APPEND, 0644) : 2;
+    if (fd < 0) return;
+    write(fd, line, strlen(line));
+    if (path) close(fd);
+}
+
+/* The host may use the same names (iOS has its own notifyd), so the guest's
+ * shared memory gets names of its own: a hash, to stay within Darwin's limit. */
+static void shm_name(const char *guest, char out[16])
+{
+    uint32_t h = 2166136261u;
+    while (*guest) h = (h ^ (uint8_t)*guest++) * 16777619u;
+    snprintf(out, 16, "/rc.%08x", h);
+}
+
 int darwin_syscall(ppc_cpu *c)
 {
     uint32_t *r = c->gpr;
@@ -289,8 +321,8 @@ int darwin_syscall(ppc_cpu *c)
     int64_t ret = 0;
 
     if (getenv("RC_TRACE"))
-        fprintf(stderr, "sc %d(%x, %x, %x, %x) at %08x\n", (int)r[0], r[3], r[4],
-                r[5], r[6], c->pc - 4);
+        rc_log("sc %d(%x, %x, %x, %x) at %08x\n", (int)r[0], r[3], r[4],
+               r[5], r[6], c->pc - 4);
 
     /* machine-dependent fast traps */
     if (r[0] == 0x7FF1) { c->cthread = r[3]; return -1; }
@@ -333,6 +365,7 @@ int darwin_syscall(ppc_cpu *c)
 
     switch (number) {
     case 1:                                             /* exit */
+        if (getenv("RC_LOG")) rc_log("exit %d\n", (int)r[3]);
         return (int)r[3];
     case 3: case 4: {                                   /* read, write */
         if (!guest_ok(c, r[4], r[5])) { err = D_EFAULT; break; }
@@ -350,6 +383,19 @@ int darwin_syscall(ppc_cpu *c)
         if (fd < 0) err = guest_errno(errno); else ret = fd;
         break;
     }
+    case 266: case 267: {                               /* shm_open, shm_unlink */
+        const char *name = guest_str(c, r[3]);
+        char host[16];
+        if (!name) { err = D_EFAULT; break; }
+        shm_name(name, host);
+        if (number == 267) { if (shm_unlink(host)) err = guest_errno(errno); break; }
+        int fd = shm_open(host, open_flags(r[4]), r[5] & 07777);
+        if (fd < 0) err = guest_errno(errno); else ret = fd;
+        break;
+    }
+    case 201:                                           /* ftruncate: 64-bit */
+        if (ftruncate(r[3], (off_t)((uint64_t)r[4] << 32 | r[5]))) err = guest_errno(errno);
+        break;
     case 6:                                             /* close */
         if (r[3] < MAX_DIRS && dirs[r[3]].d) {
             closedir(dirs[r[3]].d);
@@ -427,7 +473,6 @@ int darwin_syscall(ppc_cpu *c)
     case 240: case 241: break;                          /* list xattrs: none */
     case 234: case 235: err = 93; break;                /* get xattr: ENOATTR */
     case 26: break;           /* ptrace: Foundation calls it at start-up */
-    case 97: err = 43; break;   /* socket: no networking yet */
     case 74: case 75: break;            /* mprotect, madvise: not enforced */
     case 296: case 299: case 300:       /* no shared region: dyld maps itself */
         err = 45;
@@ -542,7 +587,7 @@ int darwin_syscall(ppc_cpu *c)
         return -1;
     }
     default:
-        fprintf(stderr, "unimplemented syscall %d at %08x\n", (int)number, c->pc - 4);
+        rc_log("unimplemented syscall %d at %08x\n", (int)number, c->pc - 4);
         return 4;
     }
 done:

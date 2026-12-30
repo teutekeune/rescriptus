@@ -37,6 +37,10 @@ uint32_t mach_message(ppc_cpu *c, uint32_t msg, uint32_t rcv_size)
                                          be32(m + 36) >> 8 & 0xFF);
             break;
         case 3213: case 3218: break;            /* notifications, limits: no */
+        case 3410:      /* task_set_special_port: descriptor, NDR, which */
+            if (!guest_ok(c, msg, 52) || be32(m + 48) != BOOTSTRAP_PORT) { ret = 4; break; }
+            ret = task_set_special_port(self, BOOTSTRAP_PORT, be32(m + 28));
+            break;
         case 3409:
             if (arg[0] == BOOTSTRAP_PORT && !task_get_special_port(self, BOOTSTRAP_PORT, &name)) {
                 if (rcv_size < 40 || !guest_ok(c, msg, 40)) return 0x10004004;
@@ -87,6 +91,7 @@ uint32_t mach_message(ppc_cpu *c, uint32_t msg, uint32_t rcv_size)
     case 3616:
         ret = (uint32_t)MIG_BAD_ID;
         break;
+    case 3410:      /* task_set_special_port: without RC_PORTS, nothing to set */
     case 3206:                                      /* mach_port_deallocate */
         break;
     case 205: case 206:                            /* host io master, clock port */
@@ -118,7 +123,7 @@ uint32_t mach_message(ppc_cpu *c, uint32_t msg, uint32_t rcv_size)
         break;
     }
     default:
-        fprintf(stderr, "unimplemented mach message %u\n", id);
+        rc_log("unimplemented mach message %u\n", id);
         ret = (uint32_t)MIG_BAD_ID;
     }
 

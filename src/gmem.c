@@ -1,3 +1,4 @@
+#include <errno.h>
 #include <stdlib.h>
 #include <sys/mman.h>
 #include "gmem.h"
@@ -39,5 +40,28 @@ int gmem_map(ppc_cpu *c, uint32_t addr, uint32_t len)
         }
         m = end - 1;
     }
+    return 0;
+}
+
+#define SHARE_LO 0x600u             /* guest 0x60000000: clear of images */
+#define SHARE_HI 0x800u
+
+int gmem_share(ppc_cpu *c, int fd, off_t pos, uint32_t len, int prot, uint32_t *addr)
+{
+    if (len > 64 * CHUNK) return ENOMEM;
+    uint32_t n = (len + CHUNK - 1) / CHUNK, run = 0, m;
+    for (m = SHARE_LO; m < SHARE_HI && run < n; m++)
+        run = c->present[m] ? 0 : run + 1;
+    if (run < n) return ENOMEM;
+    m -= n;
+    /* reserve whole chunks, then put the file over the start of them */
+    uint8_t *host = mmap(NULL, (size_t)n * CHUNK, PROT_NONE, MAP_PRIVATE|MAP_ANON, -1, 0);
+    if (host == MAP_FAILED) return ENOMEM;
+    if (mmap(host, len, prot, MAP_SHARED|MAP_FIXED, fd, pos) == MAP_FAILED) return errno;
+    for (uint32_t k = m; k < m + n; k++) {
+        c->map[k] = (uint32_t)(uintptr_t)host - (m << 20);
+        c->present[k] = 1;
+    }
+    *addr = m << 20;
     return 0;
 }

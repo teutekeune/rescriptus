@@ -6,3 +6,6 @@ int *__error(void);
 #define EACCES 13
 #define EINVAL 22
 #define EINTR 4
+#define EAFNOSUPPORT 47
+#define ENAMETOOLONG 63
+#define ENOMEM 12
