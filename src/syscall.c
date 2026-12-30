@@ -364,6 +364,15 @@ int darwin_syscall(ppc_cpu *c)
     case 43: ret = getegid(); break;
     case 47: ret = getgid(); break;
     case 327: break;                                    /* issetugid: no */
+    case 23: if (setuid(r[3])) err = guest_errno(errno); break;
+    case 181: if (setgid(r[3])) err = guest_errno(errno); break;
+    case 182: if (setegid(r[3])) err = guest_errno(errno); break;
+    case 183: if (seteuid(r[3])) err = guest_errno(errno); break;
+    case 147:                                           /* setsid */
+        ret = setsid();
+        if (ret < 0) err = guest_errno(errno);
+        break;
+    case 50: break;                                     /* setlogin: ignored */
     case 33: case 188: case 190: {          /* access, stat, lstat */
         const char *path = guest_str(c, r[3]);
         struct stat st;

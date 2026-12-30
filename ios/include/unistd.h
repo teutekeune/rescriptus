@@ -8,6 +8,8 @@ int access(const char *, int);
 typedef int pid_t; typedef unsigned int uid_t, gid_t;   /* Darwin sizes */
 pid_t getpid(void); uid_t getuid(void); uid_t geteuid(void);
 gid_t getgid(void); gid_t getegid(void);
+int setuid(uid_t), setgid(gid_t), seteuid(uid_t), setegid(gid_t);
+pid_t setsid(void);
 #define F_OK 0
 int dup(int), chdir(const char *), fchdir(int);
 ssize_t readlink(const char *, char *, size_t);
