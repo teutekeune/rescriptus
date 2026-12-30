@@ -39,7 +39,7 @@ assert d.count(old) == 1
 open(p, "wb").write(d.replace(old, new.ljust(len(old), b"\0")))
 PY
 $LD64 -arch armv7 -ios_version_min 8.0 -pie $(ls $O/*.o | grep -v -e '/bench\.o' -e '/portprobe\.o' -e '/fill\.o') $O/libSystem.B.dylib -o $O/ppcrun
-$LD64 -arch armv7 -ios_version_min 8.0 -pie $(ls $O/*.o | grep -v -e '/main\.o' -e '/macho\.o' -e '/syscall\.o' -e '/mach\.o' -e '/process\.o' -e '/ports\.o' -e '/nameserver\.o' -e '/signals\.o' -e '/gmem\.o' -e '/threads\.o' -e '/portprobe\.o' -e '/fill\.o') \
+$LD64 -arch armv7 -ios_version_min 8.0 -pie $(ls $O/*.o | grep -v -e '/main\.o' -e '/macho\.o' -e '/syscall\.o' -e '/mach\.o' -e '/process\.o' -e '/ports\.o' -e '/nameserver\.o' -e '/signals\.o' -e '/gmem\.o' -e '/threads\.o' -e '/screen\.o' -e '/portprobe\.o' -e '/fill\.o') \
       $O/libSystem.B.dylib -o $O/ppcbench
 $LD64 -arch armv7 -ios_version_min 8.0 -pie $O/portprobe.o $O/libSystem.B.dylib -o $O/portprobe
 $LD64 -arch armv7 -ios_version_min 8.0 -pie $O/fill.o $O/libSystem.B.dylib -o $O/fill

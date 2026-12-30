@@ -129,7 +129,8 @@ int threads_run(ppc_cpu *c)
         int why = jit_run(c);
         if (why == EXIT_INTERRUPT) { threads_yield(); continue; }
         if (why != EXIT_SYSCALL) {
-            fprintf(stderr, "%s %08x at %08x (lr %08x, thread %d)\n",
+            /* to the log: a daemon's stderr is usually gone by now */
+            rc_log("%s %08x at %08x (lr %08x, thread %d)\n",
                     why == EXIT_TRAP ? "trap" : "unsupported instruction",
                     guest_ok(c, c->pc, 4) ? be32(guest_ptr(c, c->pc)) : 0, c->pc, c->lr,
                     (int)(me - threads));

@@ -7,6 +7,7 @@
 #include "ports.h"
 #include "threads.h"
 #include "hostmach.h"
+#include "screen.h"
 
 #define MIG_BAD_ID (-303)
 #define KERN_NO_SPACE 3
@@ -26,6 +27,17 @@ static unsigned next_iterator;
 #define IO_ROOT 0xF3000300u
 #define IO_NOT_FOUND 0xE00002F0u
 #define IO_SHMEM (64u << 10)        /* what most map_memory requests get */
+
+uint32_t screen_at;                 /* guest address of the screen, once mapped */
+
+/* mach_make_memory_entry: a name for a piece of memory. Nothing can alias
+ * guest memory, so every mapping of an entry is at the same address, which is
+ * enough inside one process. */
+#define ENTRY_PORT 0xF4000000u      /* + slot */
+#define MAP_MEM_NAMED_CREATE 0x20000u
+#define ENTRIES 64
+static struct { uint32_t addr, size; } entries[ENTRIES];
+static unsigned nentries;
 
 /* the screen that is offered to the guest: the iPad mini's, 32-bit xRGB */
 #define FB_WIDTH  768
@@ -167,11 +179,16 @@ uint32_t mach_message(ppc_cpu *c, uint32_t msg, uint32_t rcv_size)
     case 2819: {        /* io_connect_map_memory: port, NDR, type, at, size, options */
         if (!guest_ok(c, msg, 64)) { ret = 4; break; }
         uint32_t at = 0, type = be32(m + 48);
-        /* type 0 on the framebuffer is the screen itself */
-        uint32_t len = be32(m + 8) == IO_CONNECT && type == 0 ? FB_BYTES : IO_SHMEM;
+        /* the screen: kIOFBVRAMMemory (110), or the system aperture (0) */
+        int screen = be32(m + 8) == IO_CONNECT && (type == 110 || type == 0);
+        uint32_t len = screen ? FB_BYTES : IO_SHMEM;
         if (darwin_vm_allocate(c, &at, len, 0)) { ret = KERN_NO_SPACE; break; }
         rc_log("IOKit map memory type %u on %x: %u bytes at %x\n", type, be32(m + 8),
                len, at);
+        if (screen) {
+            screen_at = at;
+            screen_show(guest_ptr(c, at), FB_WIDTH, FB_HEIGHT);
+        }
         out[0] = at; out[1] = len; size = 44;
         break;
     }
@@ -235,6 +252,8 @@ uint32_t mach_message(ppc_cpu *c, uint32_t msg, uint32_t rcv_size)
         ret = (uint32_t)MIG_BAD_ID;
         break;
     case 3410:      /* task_set_special_port: without RC_PORTS, nothing to set */
+    case 3212:                  /* move_member: real only with RC_PORTS */
+    case 3205:                                      /* mach_port_destroy */
     case 3206:                                      /* mach_port_deallocate */
         break;
     case 3411:                                      /* thread_create: suspended */
@@ -300,14 +319,40 @@ uint32_t mach_message(ppc_cpu *c, uint32_t msg, uint32_t rcv_size)
         darwin_vm_free(c, arg[0], arg[1]);
         break;
     case 3803:                                      /* vm_protect: not enforced */
+    case 3804:                                      /* vm_inherit: nor this */
         break;
-    case 3812: case 3826: {                         /* vm_map(_64), anonymous only */
+    case 3825: {            /* make_memory_entry_64: parent, size, offset, perm */
+        if (!guest_ok(c, msg, 68) || rcv_size < 56) { ret = 4; break; }
+        uint32_t bytes = be32(m + 52), offset = be32(m + 60), perm = be32(m + 64);
+        if (nentries == ENTRIES || be32(m + 48) || be32(m + 56)) { ret = 4; break; }
+        entries[nentries].size = bytes;
+        entries[nentries].addr = perm & MAP_MEM_NAMED_CREATE ? 0 : offset;
+        put32(m, 0x80001200); put32(m + 4, 56); put32(m + 8, 0);
+        put32(m + 12, local); put32(m + 16, 0); put32(m + 20, id + 100);
+        put32(m + 24, 1); put32(m + 28, ENTRY_PORT + nentries++); put32(m + 32, 0);
+        put32(m + 36, 0x1100);
+        memset(m + 40, 0, 8); put32(m + 48, 0); put32(m + 52, bytes);
+        return 0;
+    }
+    case 3812: case 3826: {                         /* vm_map(_64) */
         /* the 64-bit form differs only after the flags, in the offset */
-        if (!guest_ok(c, msg, 64) || be32(m + 28)) { ret = 4; break; }
-        uint32_t at = be32(m + 48);
-        if (darwin_vm_allocate(c, &at, be32(m + 52), !(be32(m + 60) & 1)))
+        if (!guest_ok(c, msg, 64)) { ret = 4; break; }
+        uint32_t object = be32(m + 28), at = be32(m + 48), len = be32(m + 52);
+        int fixed = !(be32(m + 60) & 1);
+        if (object) {                   /* only an entry of our own */
+            uint32_t i = object - ENTRY_PORT;
+            if (i >= nentries || fixed || len > entries[i].size) { ret = 4; break; }
+            if (!entries[i].addr &&
+                darwin_vm_allocate(c, &entries[i].addr, entries[i].size, 0)) {
+                ret = KERN_NO_SPACE;
+                break;
+            }
+            at = entries[i].addr;
+        } else if (darwin_vm_allocate(c, &at, len, fixed)) {
             ret = KERN_NO_SPACE;
-        else { out[0] = at; size = 40; }
+            break;
+        }
+        out[0] = at; size = 40;
         break;
     }
     default:
