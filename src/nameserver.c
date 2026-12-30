@@ -74,6 +74,13 @@ uint32_t nameserver_handle(void *buf, port_t original)
             if (p) { ret = SERVICE_ACTIVE; mach_port_deallocate(mach_task_self_, p); }
             else { mach_port_deallocate(mach_task_self_, table[i].port); table[i].port = 0; }
         } else if (p && insert(name, p)) ret = NO_MEMORY;
+    } else if (id == 409) {                             /* subset */
+        /* One flat name space: the subset is this server again. The port
+         * that would end the subset's life is not watched, so drop it. */
+        if (!(h->bits & COMPLEX)) goto bad;
+        if (w[7]) mach_port_deallocate(mach_task_self_, w[7]);
+        give = h->local;                /* the port the request came in on */
+        disposition = MAKE_SEND;
     } else {
         goto bad;
     }
