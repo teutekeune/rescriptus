@@ -95,6 +95,21 @@ _start:
  sys 79,15
  cmpw 3,27
  bne fail15
+ li 3,0                 # getfsstat(NULL): one file system
+ li 4,0
+ li 5,0
+ sys 18,16
+ cmpwi 3,1
+ bne fail16
+ mr 3,22                # and its mount point, "/"
+ li 4,272
+ li 5,0
+ sys 18,17
+ cmpwi 3,1
+ bne fail17
+ lhz 3,75(22)
+ cmpwi 3,0x2f00
+ bne fail17
  li 3,0
 die:
  li 0,1
@@ -115,3 +130,5 @@ die:
  fails 13
  fails 14
  fails 15
+ fails 16
+ fails 17

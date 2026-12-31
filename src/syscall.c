@@ -623,6 +623,25 @@ int darwin_syscall(ppc_cpu *c)
     case 13:                                            /* fchdir */
         if (fchdir(r[3])) err = guest_errno(errno);
         break;
+    case 18: {                  /* getfsstat(buf, bufsize, flags): just "/" */
+        ret = 1;
+        if (!r[3]) break;                       /* only asking how many */
+        if ((int32_t)r[4] < 272) { ret = 0; break; }
+        if (!guest_ok(c, r[3], 272)) { err = D_EFAULT; break; }
+        uint8_t *p = guest_ptr(c, r[3]);        /* Tiger's struct statfs */
+        memset(p, 0, 272);
+        put32(p + 4, 4096);                     /* f_bsize */
+        put32(p + 8, 65536);                    /* f_iosize */
+        put32(p + 12, 4u << 20);                /* f_blocks: 16 GB */
+        put32(p + 16, 1u << 20);                /* f_bfree */
+        put32(p + 20, 1u << 20);                /* f_bavail */
+        put32(p + 48, 0x5000);                  /* f_flags: local, root fs */
+        put16(p + 46, 17);                      /* f_type */
+        strcpy((char *)p + 60, "hfs");
+        strcpy((char *)p + 75, "/");
+        strcpy((char *)p + 165, "/dev/disk0s1");
+        break;
+    }
     case 157: case 158: {       /* statfs, fstatfs: enough for opendir() */
         if (!guest_ok(c, r[4], 256)) { err = D_EFAULT; break; }
         uint8_t *p = guest_ptr(c, r[4]);
