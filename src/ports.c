@@ -275,6 +275,14 @@ int ports_other_task(uint32_t name)
     return pid;
 }
 
+/* Mach timers, which run loops wait on: the host's own, so that their expiry
+ * messages arrive on real ports */
+uint32_t ports_timer_create(void) { return ports_on ? mk_timer_create() : 0; }
+uint32_t ports_timer_destroy(uint32_t name) { return ports_on ? mk_timer_destroy(name) : 4; }
+uint32_t ports_timer_arm(uint32_t name, uint64_t t) { return ports_on ? mk_timer_arm(name, t) : 4; }
+uint32_t ports_timer_cancel(uint32_t name, uint64_t *t)
+{ return ports_on ? mk_timer_cancel(name, t) : 4; }
+
 uint32_t ports_msg(ppc_cpu *c, uint32_t msg, uint32_t option, uint32_t send_size,
                    uint32_t rcv_size, uint32_t rcv_name, uint32_t timeout)
 {
@@ -397,6 +405,10 @@ int mach_port_get_attributes(port_t t, port_t n, int f, int *i, uint32_t *c) { (
 int mach_port_insert_right(port_t t, port_t n, port_t p, int d) { (void)t; (void)n; (void)p; (void)d; return 4; }
 int pid_for_task(port_t t, int *p) { (void)t; (void)p; return 4; }
 int task_for_pid(port_t t, int p, port_t *n) { (void)t; (void)p; (void)n; return 4; }
+port_t mk_timer_create(void) { return 0; }
+int mk_timer_destroy(port_t n) { (void)n; return 4; }
+int mk_timer_arm(port_t n, uint64_t t) { (void)n; (void)t; return 4; }
+int mk_timer_cancel(port_t n, uint64_t *t) { (void)n; (void)t; return 4; }
 int task_get_special_port(port_t t, int w, port_t *p) { (void)t; (void)w; (void)p; return 4; }
 int task_set_special_port(port_t t, int w, port_t p) { (void)t; (void)w; (void)p; return 4; }
 int mach_msg(void *m, int o, uint32_t s, uint32_t r, port_t n, uint32_t t, port_t x)

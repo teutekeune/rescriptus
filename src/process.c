@@ -11,6 +11,7 @@
 #include <sys/ioctl.h>
 #include <sys/select.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <sys/wait.h>
 #include <termios.h>
 #include <unistd.h>
@@ -22,8 +23,17 @@ int socketpair(int, int, int, int *);
 int socket(int, int, int), listen(int, int), accept(int, void *, unsigned int *);
 int bind(int, const void *, unsigned int), connect(int, const void *, unsigned int);
 ssize_t sendto(int, const void *, size_t, int, const void *, unsigned int);
+ssize_t recvfrom(int, void *, size_t, int, void *, unsigned int *);
+int shutdown(int, int);
+int getpeername(int, void *, unsigned int *), getsockname(int, void *, unsigned int *);
+int getsockopt(int, int, int, void *, unsigned int *);
+int setsockopt(int, int, int, const void *, unsigned int);
+int mkfifo(const char *, unsigned short), utimes(const char *, const struct timeval *);
+void sync(void);
 struct sockaddr_un { uint8_t sun_len, sun_family; char sun_path[104]; };
 #define AF_UNIX 1
+#define EOPNOTSUPP 102
+#define ENOPROTOOPT 42
 #else
 #include <sys/un.h>
 #include <sys/file.h>
@@ -293,6 +303,125 @@ static int get_sockaddr(ppc_cpu *c, uint32_t at, uint32_t len, struct sockaddr_u
     return 0;
 }
 
+/* The other end of a local socket is always reported as unnamed. */
+static int put_unnamed(ppc_cpu *c, uint32_t at, uint32_t len_at)
+{
+    static const uint8_t name[2] = { 2, 1 };        /* sa_len, AF_UNIX */
+    if (!at) return 0;
+    if (!len_at || !guest_ok(c, len_at, 4)) return EFAULT;
+    uint32_t room = be32(guest_ptr(c, len_at)), n = room < 2 ? room : 2;
+    if (!guest_ok(c, at, n)) return EFAULT;
+    memcpy(guest_ptr(c, at), name, n);
+    put32(guest_ptr(c, len_at), 2);
+    return 0;
+}
+
+/* Darwin's MSG_ bits as the host has them */
+static int message_flags(uint32_t f)
+{
+#ifdef __APPLE__
+    return (int)f;
+#else
+    return (f & 1 ? MSG_OOB : 0) | (f & 2 ? MSG_PEEK : 0) | (f & 4 ? MSG_DONTROUTE : 0) |
+           (f & 0x40 ? MSG_WAITALL : 0) | (f & 0x80 ? MSG_DONTWAIT : 0);
+#endif
+}
+
+/* sendmsg and recvmsg, gathered into one buffer: one call is one message.
+ * Passing descriptors (control data) is not supported. Returns a host errno. */
+static int do_msg(ppc_cpu *c, int sending, int fd, uint32_t msg, uint32_t flags, int64_t *ret)
+{
+    if (!guest_ok(c, msg, 28)) return EFAULT;
+    uint8_t *m = guest_ptr(c, msg);
+    uint32_t name = be32(m), name_len = be32(m + 4), iov = be32(m + 8), n = be32(m + 12);
+    uint32_t total = 0;
+    if (n > 64 || !guest_ok(c, iov, 8 * n)) return EINVAL;
+    for (uint32_t i = 0; i < n; i++) {
+        uint32_t at = be32(guest_ptr(c, iov + 8 * i)), len = be32(guest_ptr(c, iov + 8 * i + 4));
+        if (!guest_ok(c, at, len)) return EFAULT;
+        if (len > (1u << 20) - total) return EINVAL;
+        total += len;
+    }
+    struct sockaddr_un a;
+    if (sending) {
+        if (be32(m + 20)) return EOPNOTSUPP;
+        int e = name ? get_sockaddr(c, name, name_len, &a) : 0;
+        if (e) return e;
+    }
+    uint8_t *data = malloc(total ? total : 1);
+    if (!data) return ENOMEM;
+    ssize_t done;
+    if (sending) {
+        uint32_t at = 0;
+        for (uint32_t i = 0; i < n; i++) {
+            uint32_t len = be32(guest_ptr(c, iov + 8 * i + 4));
+            memcpy(data + at, guest_ptr(c, be32(guest_ptr(c, iov + 8 * i))), len);
+            at += len;
+        }
+        BLOCKING(done = sendto(fd, data, total, message_flags(flags),
+                               name ? (void *)&a : NULL, name ? sizeof a : 0));
+    } else {
+        BLOCKING(done = recvfrom(fd, data, total, message_flags(flags), NULL, NULL));
+    }
+    int e = done < 0 ? errno : 0;
+    if (!e && !sending) {
+        uint32_t at = 0;
+        for (uint32_t i = 0; i < n && at < (uint32_t)done; i++) {
+            uint32_t len = be32(guest_ptr(c, iov + 8 * i + 4));
+            if (len > (uint32_t)done - at) len = (uint32_t)done - at;
+            memcpy(guest_ptr(c, be32(guest_ptr(c, iov + 8 * i))), data + at, len);
+            at += len;
+        }
+        put32(m + 4, 0);                        /* no sender name */
+        put32(m + 20, 0);                       /* no control data */
+        put32(m + 24, 0);                       /* flags */
+    }
+    if (!e) *ret = done;
+    free(data);
+    return e;
+}
+
+/* getsockopt and setsockopt: the values used here are one or two 32-bit words */
+static int do_sockopt(ppc_cpu *c, int set, int fd, uint32_t level, uint32_t name,
+                      uint32_t value, uint32_t len)
+{
+    int host_level = (int)level, host_name = (int)name;
+    if (level != 0xFFFF) return ENOPROTOOPT;            /* SOL_SOCKET only */
+#ifndef __APPLE__
+    host_level = SOL_SOCKET;
+    switch (name) {
+    case 0x4:    host_name = SO_REUSEADDR; break;
+    case 0x8:    host_name = SO_KEEPALIVE; break;
+    case 0x20:   host_name = SO_BROADCAST; break;
+    case 0x80:   host_name = SO_LINGER; break;
+    case 0x1001: host_name = SO_SNDBUF; break;
+    case 0x1002: host_name = SO_RCVBUF; break;
+    case 0x1005: host_name = SO_SNDTIMEO; break;
+    case 0x1006: host_name = SO_RCVTIMEO; break;
+    case 0x1007: host_name = SO_ERROR; break;
+    case 0x1008: host_name = SO_TYPE; break;
+    default: return ENOPROTOOPT;
+    }
+#endif
+    uint32_t word[4], size;
+    if (set) {
+        if ((len != 4 && len != 8) || !guest_ok(c, value, len)) return EINVAL;
+        for (uint32_t i = 0; i < len / 4; i++) word[i] = be32(guest_ptr(c, value + 4 * i));
+        return setsockopt(fd, host_level, host_name, word, len) ? errno : 0;
+    }
+    if (!guest_ok(c, len, 4)) return EFAULT;
+    uint32_t room = be32(guest_ptr(c, len));
+    unsigned int got = sizeof word;
+    if (getsockopt(fd, host_level, host_name, word, &got)) return errno;
+    size = got < room ? got : room;
+    size &= ~3u;
+    if (!guest_ok(c, value, size)) return EFAULT;
+    if (name == 0x1007 && word[0]) word[0] = guest_errno(word[0]);
+    for (uint32_t i = 0; i < size / 4; i++) put32(guest_ptr(c, value + 4 * i), word[i]);
+    put32(guest_ptr(c, len), size);
+    return 0;
+}
+
 int process_syscall(ppc_cpu *c, uint32_t number, int64_t *ret, int *err)
 {
     uint32_t *r = c->gpr;
@@ -438,6 +567,59 @@ int process_syscall(ppc_cpu *c, uint32_t number, int64_t *ret, int *err)
         break;
     }
     case 106: if (listen(r[3], r[4])) e = errno; break;
+    case 27: case 28:                                   /* recvmsg, sendmsg */
+        e = do_msg(c, number == 28, r[3], r[4], r[5], ret);
+        break;
+    case 29: {                  /* recvfrom(fd, buf, len, flags, from, fromlen) */
+        if (!guest_ok(c, r[4], r[5])) { e = EFAULT; break; }
+        ssize_t n;
+        BLOCKING(n = recvfrom(r[3], guest_ptr(c, r[4]), r[5], message_flags(r[6]), NULL, NULL));
+        if (n < 0) { e = errno; break; }
+        *ret = n;
+        e = put_unnamed(c, r[7], r[8]);
+        break;
+    }
+    case 31: case 32: {                         /* getpeername, getsockname */
+        /* the host says whether it is a socket, and for 31 a connected one */
+        struct sockaddr_un a;
+        unsigned int length = sizeof a;
+        if (number == 31 ? getpeername(r[3], (void *)&a, &length)
+                         : getsockname(r[3], (void *)&a, &length)) e = errno;
+        else e = put_unnamed(c, r[4], r[5]);
+        break;
+    }
+    case 105:                   /* setsockopt(fd, level, name, value, length) */
+        e = do_sockopt(c, 1, r[3], r[4], r[5], r[6], r[7]);
+        break;
+    case 118:                   /* getsockopt(fd, level, name, value, &length) */
+        e = do_sockopt(c, 0, r[3], r[4], r[5], r[6], r[7]);
+        break;
+    case 134: if (shutdown(r[3], r[4])) e = errno; break;
+    case 36: sync(); break;
+    case 34: {                  /* chflags: there are no flags to keep */
+        const char *p = guest_str(c, r[3]);
+        struct stat st;
+        if (!p) e = EFAULT;
+        else if (stat(host_path_follow(p), &st)) e = errno;
+        break;
+    }
+    case 132: {                                         /* mkfifo */
+        const char *p = guest_str(c, r[3]);
+        if (!p) e = EFAULT;
+        else if (mkfifo(host_path(p), r[4])) e = errno;
+        break;
+    }
+    case 138: {                                         /* utimes */
+        const char *p = guest_str(c, r[3]);
+        struct timeval t[2];
+        if (!p || (r[4] && !guest_ok(c, r[4], 16))) { e = EFAULT; break; }
+        for (int i = 0; r[4] && i < 2; i++) {
+            t[i].tv_sec = (int32_t)be32(guest_ptr(c, r[4] + 8 * i));
+            t[i].tv_usec = be32(guest_ptr(c, r[4] + 8 * i + 4));
+        }
+        if (utimes(host_path_follow(p), r[4] ? t : NULL)) e = errno;
+        break;
+    }
     case 30: {                                          /* accept */
         if ((r[4] || r[5]) && !guest_ok(c, r[5], 4)) { e = EFAULT; break; }
         uint32_t room = r[4] ? be32(guest_ptr(c, r[5])) : 0;

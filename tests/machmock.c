@@ -113,3 +113,13 @@ int mach_msg(void *buf, int option, uint32_t send_size, uint32_t rcv_size,
     }
     return 0;
 }
+
+port_t mk_timer_create(void) { return next += 0x100; }
+int mk_timer_destroy(port_t n) { (void)n; return 0; }
+int mk_timer_arm(port_t n, uint64_t t)
+{
+    uint32_t m[12] = { 0x11, sizeof m, 0, n };      /* as received */
+    (void)t;
+    return enqueue(n, m, sizeof m);
+}
+int mk_timer_cancel(port_t n, uint64_t *t) { (void)n; *t = 0x1234; return 0; }

@@ -15,6 +15,10 @@ uint32_t ports_msg(ppc_cpu *c, uint32_t msg, uint32_t option, uint32_t send_size
                    uint32_t rcv_size, uint32_t rcv_name, uint32_t timeout);
 void ports_before_native_exec(void);
 int ports_other_task(uint32_t name);
+uint32_t ports_timer_create(void);
+uint32_t ports_timer_destroy(uint32_t name);
+uint32_t ports_timer_arm(uint32_t name, uint64_t host_time);
+uint32_t ports_timer_cancel(uint32_t name, uint64_t *host_time);
 uint32_t ports_task_for_pid(uint32_t pid, uint32_t *task);
 uint32_t ports_task_pid(uint32_t task, uint32_t *pid);
 #endif

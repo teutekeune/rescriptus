@@ -381,6 +381,36 @@ static uint32_t do_mach_msg(ppc_cpu *c, uint32_t msg, uint32_t option, uint32_t 
     return ret;
 }
 
+static int refuse(uint32_t number, int error)
+{
+    rc_log("unsupported syscall %d: errno %d\n", (int)number, error);
+    return error;
+}
+
+/* the guest's 40 ns ticks and the host's Mach absolute time */
+static uint64_t ticks_to_host(uint64_t t)
+{
+#ifdef __APPLE__
+    mach_timebase_info_data_t tb;
+    mach_timebase_info(&tb);
+    if (t > UINT64_MAX / 40 / tb.denom) return UINT64_MAX;      /* never */
+    return t * 40 * tb.denom / tb.numer;
+#else
+    return t;
+#endif
+}
+
+static uint64_t ticks_from_host(uint64_t t)
+{
+#ifdef __APPLE__
+    mach_timebase_info_data_t tb;
+    mach_timebase_info(&tb);
+    return t * tb.numer / tb.denom / 40;
+#else
+    return t;
+#endif
+}
+
 int darwin_syscall(ppc_cpu *c)
 {
     uint32_t *r = c->gpr;
@@ -432,6 +462,26 @@ int darwin_syscall(ppc_cpu *c)
         if (!guest_ok(c, r[4], 4)) { r[3] = 5; return -1; }
         r[3] = ports_task_pid(r[3], &pid);
         if (!r[3]) put32(guest_ptr(c, r[4]), pid);
+        return -1;
+    }
+    case -91:                                           /* mk_timer_create */
+        r[3] = ports_timer_create();
+        return -1;
+    case -92:                                           /* mk_timer_destroy */
+        r[3] = ports_timer_destroy(r[3]);
+        return -1;
+    case -93:                               /* mk_timer_arm(name, deadline) */
+        r[3] = ports_timer_arm(r[3], ticks_to_host((uint64_t)r[4] << 32 | r[5]));
+        return -1;
+    case -94: {                             /* mk_timer_cancel(name, &armed) */
+        uint64_t armed = 0;
+        uint32_t at = r[4];
+        r[3] = ports_timer_cancel(r[3], &armed);
+        if (!r[3] && at && guest_ok(c, at, 8)) {
+            armed = ticks_from_host(armed);
+            put32(guest_ptr(c, at), armed >> 32);
+            put32(guest_ptr(c, at + 4), armed);
+        }
         return -1;
     }
     case -59: case -60: case -61:                       /* give up the processor */
@@ -607,6 +657,30 @@ int darwin_syscall(ppc_cpu *c)
         if (n < 0) err = guest_errno(errno); else ret = n;
         break;
     }
+    case 154: {                                         /* pwrite */
+        if (!guest_ok(c, r[4], r[5])) { err = D_EFAULT; break; }
+        ssize_t n = pwrite(r[3], guest_ptr(c, r[4]), r[5],
+                           (off_t)((uint64_t)r[6] << 32 | r[7]));
+        if (n < 0) err = guest_errno(errno); else ret = n;
+        break;
+    }
+    /* Not provided. The volume does not claim setattrlist, readdirattr,
+     * exchangedata or searchfs, so callers have another way. */
+    case 214: case 221: case 222: case 223: case 225:
+    case 236: case 237: case 238: case 239:
+        err = refuse(number, D_ENOTSUP);
+        break;
+    case 242: err = refuse(number, 25); break;          /* fsctl: ENOTTY */
+    case 122: err = refuse(number, 1); break;   /* settimeofday: not the iPad's */
+    case 271: case 272: case 273:               /* sem_*: there is no sem_open */
+        err = refuse(number, D_EINVAL);
+        break;
+    case 275: case 276:                         /* sem_init: ENOSYS on Darwin */
+    case 314: case 315: case 317: case 318: case 319:          /* aio */
+    case 351: case 355:                                 /* auditon, getaudit */
+        err = refuse(number, 78);
+        break;
+    case 350: case 356: break;          /* audit, setaudit: nothing is kept */
     case 240: case 241: break;                          /* list xattrs: none */
     case 234: case 235: err = 93; break;                /* get xattr: ENOATTR */
     case 26: break;           /* ptrace: Foundation calls it at start-up */
