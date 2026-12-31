@@ -420,6 +420,13 @@ int darwin_syscall(ppc_cpu *c)
         r[3] = 0;
         return -1;
     }
+    case -45: {                             /* task_for_pid(target, pid, &task) */
+        uint32_t task = 0;
+        if (!guest_ok(c, r[5], 4)) { r[3] = 5; return -1; }
+        r[3] = ports_task_for_pid(r[4], &task);
+        put32(guest_ptr(c, r[5]), task);
+        return -1;
+    }
     case -46: {                             /* pid_for_task(task, &pid) */
         uint32_t pid = 0;
         if (!guest_ok(c, r[4], 4)) { r[3] = 5; return -1; }

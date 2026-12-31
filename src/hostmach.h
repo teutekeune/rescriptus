@@ -16,6 +16,7 @@ int mach_port_move_member(port_t, port_t, port_t);
 int mach_port_get_attributes(port_t, port_t, int, int *, uint32_t *);
 int mach_port_insert_right(port_t, port_t, port_t, int);
 int pid_for_task(port_t, int *);
+int task_for_pid(port_t, int, port_t *);
 int task_get_special_port(port_t, int, port_t *);
 int task_set_special_port(port_t, int, port_t);
 int mach_msg(void *, int, uint32_t, uint32_t, port_t, uint32_t, port_t);

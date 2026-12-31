@@ -33,6 +33,7 @@ int mach_port_get_attributes(port_t t, port_t n, int flavor, int *info, uint32_t
 }
 int mach_port_insert_right(port_t t, port_t n, port_t p, int d) { (void)t; (void)n; (void)p; (void)d; return 0; }
 int pid_for_task(port_t t, int *p) { (void)t; *p = getpid(); return 0; }
+int task_for_pid(port_t t, int p, port_t *n) { (void)t; (void)p; (void)n; return 5; }
 static void *entry_source;
 int mach_make_memory_entry_64(port_t t, uint64_t *s, uint64_t o, int p, port_t *e, port_t x)
 { (void)t; (void)s; (void)p; (void)x; entry_source = (void *)(uintptr_t)o; *e = 0x5005; return 0; }

@@ -235,12 +235,44 @@ uint32_t ports_task_pid(uint32_t task, uint32_t *pid)
     return ret;
 }
 
+/* task ports of other processes that we have been sent and asked about */
+#define TASKS 16
+static struct { int pid; uint32_t name; } tasks[TASKS];
+static unsigned next_task;
+
+/* task_for_pid: 0 or a kern_return_t. The host may refuse (iOS wants an
+ * entitlement, and WindowServer is no longer root), so a port the process
+ * sent us earlier will do. */
+uint32_t ports_task_for_pid(uint32_t pid, uint32_t *task)
+{
+    if (pid == (uint32_t)getpid()) { *task = ports_on ? FAKE_TASK : 0x303; return 0; }
+    if (!ports_on) return 5;                            /* KERN_FAILURE */
+    port_t name = 0;
+    int ret = task_for_pid(mach_task_self_, pid, &name);
+    rc_log("task_for_pid(%u) -> %x, ret %x\n", pid, (unsigned)name, ret);
+    for (int i = 0; ret && i < TASKS; i++)
+        if (tasks[i].pid == (int)pid &&
+            !mach_port_mod_refs(mach_task_self_, tasks[i].name, 0, 1)) {  /* send */
+            name = tasks[i].name;
+            ret = 0;
+            rc_log("task_for_pid(%u): using %x, sent earlier\n", pid, (unsigned)name);
+        }
+    if (!ret) *task = name;
+    return ret;
+}
+
 /* the pid behind a task port that is not our own, or 0 */
 int ports_other_task(uint32_t name)
 {
     int pid = 0;
     if (!ports_on || name >= 0xF0000000u || name == mach_task_self_) return 0;
-    return pid_for_task(name, &pid) ? 0 : pid;
+    if (pid_for_task(name, &pid)) return 0;
+    int i = 0;
+    while (i < TASKS && tasks[i].pid != pid) i++;
+    if (i == TASKS) i = next_task++ % TASKS;
+    tasks[i].pid = pid;
+    tasks[i].name = name;
+    return pid;
 }
 
 uint32_t ports_msg(ppc_cpu *c, uint32_t msg, uint32_t option, uint32_t send_size,
@@ -364,6 +396,7 @@ int mach_port_move_member(port_t t, port_t a, port_t b) { (void)t; (void)a; (voi
 int mach_port_get_attributes(port_t t, port_t n, int f, int *i, uint32_t *c) { (void)t; (void)n; (void)f; (void)i; (void)c; return 4; }
 int mach_port_insert_right(port_t t, port_t n, port_t p, int d) { (void)t; (void)n; (void)p; (void)d; return 4; }
 int pid_for_task(port_t t, int *p) { (void)t; (void)p; return 4; }
+int task_for_pid(port_t t, int p, port_t *n) { (void)t; (void)p; (void)n; return 4; }
 int task_get_special_port(port_t t, int w, port_t *p) { (void)t; (void)w; (void)p; return 4; }
 int task_set_special_port(port_t t, int w, port_t p) { (void)t; (void)w; (void)p; return 4; }
 int mach_msg(void *m, int o, uint32_t s, uint32_t r, port_t n, uint32_t t, port_t x)

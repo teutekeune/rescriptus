@@ -166,6 +166,10 @@ int main(void)
     if (sc(-46, task(), (long)&self, 0, 0, 0, 0, 0) || self != (u32)sc(20, 0, 0, 0, 0, 0, 0, 0))
         die("pid_for_task");
     say("ok   task port carried; pid_for_task\n");
+    u32 mine_again = 0;
+    if (sc(-45, task(), self, (long)&mine_again, 0, 0, 0, 0) || mine_again != task())
+        die("task_for_pid");
+    say("ok   task_for_pid\n");
 #ifndef FORK
     zero(); m[6] = 1; m[9] = 19 << 8;           /* make_memory_entry_64 */
     m[13] = 8192; m[16] = 0x20003;              /* new memory, read and write */
