@@ -18,6 +18,7 @@
 #define IO_ITERATOR 0xF3000000u     /* + slot */
 #define IO_FRAMEBUFFER 0xF3000100u
 #define IO_HIDSYSTEM 0xF3000101u
+#define IO_DISPLAY 0xF3000102u      /* the monitor, the framebuffer's child */
 #define IO_NO_DEVICE 0xE00002C0u
 #define IO_ITERATORS 64
 static struct { uint32_t object; int left; } iterators[IO_ITERATORS];
@@ -162,6 +163,20 @@ uint32_t mach_message(ppc_cpu *c, uint32_t msg, uint32_t rcv_size)
         if (!iterators[i].left) { ret = IO_NO_DEVICE; break; }
         iterators[i].left--;
         return reply_port(c, msg, rcv_size, iterators[i].object);
+    }
+    case 2801: {            /* io_object_conforms_to(class name) */
+        uint32_t n = guest_ok(c, msg + 36, 4) ? be32(m + 36) : 0;
+        if (!n || n > 128 || !guest_ok(c, msg + 40, n)) { ret = 4; break; }
+        out[0] = be32(m + 8) == IO_DISPLAY && n >= 9 && !memcmp(m + 40, "IODisplay", 9);
+        size = 40;
+        break;
+    }
+    case 2833: {            /* io_registry_entry_create_iterator */
+        /* IOKit calls a framebuffer online when it finds an IODisplay below it */
+        unsigned i = next_iterator++ % IO_ITERATORS;
+        iterators[i].object = be32(m + 8) == IO_FRAMEBUFFER ? IO_DISPLAY : 0;
+        iterators[i].left = !!iterators[i].object;
+        return reply_port(c, msg, rcv_size, IO_ITERATOR + i);
     }
     case 2815: {                            /* io_service_open */
         uint32_t object = be32(m + 8);
