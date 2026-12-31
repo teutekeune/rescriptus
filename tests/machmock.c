@@ -4,6 +4,8 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
+#include <unistd.h>
 #include "hostmach.h"
 
 uint32_t nameserver_handle(void *buf, port_t original);
@@ -30,7 +32,18 @@ int mach_port_get_attributes(port_t t, port_t n, int flavor, int *info, uint32_t
     return 0;
 }
 int mach_port_insert_right(port_t t, port_t n, port_t p, int d) { (void)t; (void)n; (void)p; (void)d; return 0; }
-int pid_for_task(port_t t, int *p) { (void)t; *p = 1; return 0; }
+int pid_for_task(port_t t, int *p) { (void)t; *p = getpid(); return 0; }
+static void *entry_source;
+int mach_make_memory_entry_64(port_t t, uint64_t *s, uint64_t o, int p, port_t *e, port_t x)
+{ (void)t; (void)s; (void)p; (void)x; entry_source = (void *)(uintptr_t)o; *e = 0x5005; return 0; }
+int vm_map(port_t t, uintptr_t *a, uintptr_t s, uintptr_t k, int f, port_t e, uintptr_t o,
+           int c, int p, int m, int i)
+{
+    (void)t; (void)k; (void)f; (void)e; (void)c; (void)p; (void)m; (void)i;
+    if (mprotect((void *)*a, s, PROT_READ | PROT_WRITE)) return 1;
+    memcpy((void *)*a, (char *)entry_source + o, s);    /* a copy, not a share */
+    return 0;
+}
 int task_get_special_port(port_t t, int w, port_t *p) { (void)t; (void)w; *p = BOOT; return 0; }
 int task_set_special_port(port_t t, int w, port_t p) { (void)t; (void)w; (void)p; return 0; }
 int vm_deallocate(port_t t, uintptr_t a, uintptr_t n) { (void)t; (void)n; free((void *)a); return 0; }

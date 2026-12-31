@@ -14,4 +14,9 @@ for v in ports ports_fork; do
     $P-objcopy -O binary tests/out/$v.elf tests/out/$v.bin
 done
 make -s ppcrun-mock
-RC_PORTS=1 qemu-arm ./ppcrun-mock tests/out/ports.bin
+# as a Mach-O, which gets the sparse address space that sharing needs
+$P-ld -N -Ttext=0x2000 tests/out/ports_start.o tests/out/ports.o -o tests/out/ports_macho.elf
+$P-objcopy -O binary --set-section-flags .bss=alloc,load,contents \
+    tests/out/ports_macho.elf tests/out/ports_macho.bin
+python3 tests/mkmacho.py tests/out/ports_macho.bin tests/out/ports.ppc thin
+RC_PORTS=1 RC_ROOT=/ qemu-arm ./ppcrun-mock tests/out/ports.ppc

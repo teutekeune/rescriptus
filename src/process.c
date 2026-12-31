@@ -320,7 +320,7 @@ int process_syscall(ppc_cpu *c, uint32_t number, int64_t *ret, int *err)
                 _exit(status & 0x7F ? 128 + (status & 0x7F) : status >> 8);
             }
         }
-        if (!pid) { signals_child(); threads_child(c); }
+        if (!pid) { signals_child(); threads_child(c); gmem_publish(); }
         /* a MAP_JIT region may not survive fork: the child gets its own */
         if (!pid && jit_init(4u << 20)) _exit(127);
         break;

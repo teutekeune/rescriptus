@@ -235,6 +235,14 @@ uint32_t ports_task_pid(uint32_t task, uint32_t *pid)
     return ret;
 }
 
+/* the pid behind a task port that is not our own, or 0 */
+int ports_other_task(uint32_t name)
+{
+    int pid = 0;
+    if (!ports_on || name >= 0xF0000000u || name == mach_task_self_) return 0;
+    return pid_for_task(name, &pid) ? 0 : pid;
+}
+
 uint32_t ports_msg(ppc_cpu *c, uint32_t msg, uint32_t option, uint32_t send_size,
                    uint32_t rcv_size, uint32_t rcv_name, uint32_t timeout)
 {
@@ -362,4 +370,10 @@ int mach_msg(void *m, int o, uint32_t s, uint32_t r, port_t n, uint32_t t, port_
 { (void)m; (void)o; (void)s; (void)r; (void)n; (void)t; (void)x; return 0x10000003; }
 void mach_msg_destroy(void *m) { (void)m; }
 int vm_deallocate(port_t t, uintptr_t a, uintptr_t n) { (void)t; (void)a; (void)n; return 4; }
+int mach_make_memory_entry_64(port_t t, uint64_t *s, uint64_t o, int p, port_t *e, port_t x)
+{ (void)t; (void)s; (void)o; (void)p; (void)e; (void)x; return 4; }
+int vm_map(port_t t, uintptr_t *a, uintptr_t s, uintptr_t k, int f, port_t e, uintptr_t o,
+           int c, int p, int m, int i)
+{ (void)t; (void)a; (void)s; (void)k; (void)f; (void)e; (void)o; (void)c; (void)p; (void)m;
+  (void)i; return 4; }
 #endif

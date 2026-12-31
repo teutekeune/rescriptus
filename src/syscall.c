@@ -346,6 +346,13 @@ static uint32_t do_mach_msg(ppc_cpu *c, uint32_t msg, uint32_t option, uint32_t 
     int ours = !ports_on || (guest_ok(c, msg, 24) && (option & 1) &&
                              be32(guest_ptr(c, msg + 8)) >= 0xF0000000u &&
                              be32(guest_ptr(c, msg + 8)) != 0xFFFFFFFFu);   /* dead */
+    /* The kernel cannot read a PowerPC vm request about another process, and
+     * the memory it names is ours to translate: answer those here too. */
+    if (!ours && (option & 1) && guest_ok(c, msg, 24)) {
+        uint32_t id = be32(guest_ptr(c, msg + 20));
+        if (id >= 3800 && id < 3900 && ports_other_task(be32(guest_ptr(c, msg + 8))))
+            ours = 1;
+    }
     if (!ours) {
         if (!apart) return ports_msg(c, msg, option, send_size, rcv_size, rcv_name, timeout);
         uint32_t ret = ports_msg(c, msg, option & ~2u, send_size, rcv_size, rcv_name, timeout);

@@ -1,11 +1,39 @@
 #include <errno.h>
+#include <fcntl.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <sys/mman.h>
+#include <unistd.h>
 #include "gmem.h"
 
 #define CHUNK (1u << 20)
 static uint32_t table[4096];
 static uint8_t present[4096];
+static uint32_t window;                     /* host address of the window */
+
+void gmem_publish(void)
+{
+    char path[64];
+    if (!window) return;
+    snprintf(path, sizeof path, "/tmp/rc-window.%d", (int)getpid());
+    unlink(path);
+    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0600);
+    if (fd < 0) return;
+    if (write(fd, &window, sizeof window) != sizeof window) unlink(path);
+    close(fd);
+}
+
+uint32_t gmem_window_of(int pid)
+{
+    char path[64];
+    uint32_t at = 0;
+    snprintf(path, sizeof path, "/tmp/rc-window.%d", pid);
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return 0;
+    if (read(fd, &at, sizeof at) != sizeof at) at = 0;
+    close(fd);
+    return at;
+}
 
 int gmem_init(ppc_cpu *c, uint8_t *low, uint32_t low_size)
 {
@@ -19,6 +47,16 @@ int gmem_init(ppc_cpu *c, uint8_t *low, uint32_t low_size)
     }
     c->map = table;
     c->present = present;
+    /* without the window, only sharing between processes is lost */
+    uint8_t *host = mmap(NULL, WINDOW_SIZE, PROT_NONE, MAP_PRIVATE|MAP_ANON, -1, 0);
+    if (host != MAP_FAILED) {
+        window = (uint32_t)(uintptr_t)host;
+        for (uint32_t m = WINDOW_BASE >> 20; m < (WINDOW_BASE + WINDOW_SIZE) >> 20; m++) {
+            table[m] = window - WINDOW_BASE;
+            present[m] = 1;
+        }
+        gmem_publish();
+    }
     return 0;
 }
 
@@ -44,7 +82,7 @@ int gmem_map(ppc_cpu *c, uint32_t addr, uint32_t len)
 }
 
 #define SHARE_LO 0x600u             /* guest 0x60000000: clear of images */
-#define SHARE_HI 0x800u
+#define SHARE_HI (WINDOW_BASE >> 20)
 
 int gmem_share(ppc_cpu *c, int fd, off_t pos, uint32_t len, int prot, uint32_t *addr)
 {

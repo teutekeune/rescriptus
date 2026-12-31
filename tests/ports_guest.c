@@ -88,6 +88,17 @@ static u32 new_port(void)
     return p;
 }
 
+#ifndef FORK
+static u32 *map_entry(u32 to, u32 entry)        /* vm_map_64, anywhere */
+{
+    zero(); m[6] = 1; m[7] = entry; m[9] = 19 << 8;
+    m[13] = 8192; m[15] = 1;
+    call(to, 3826, 88, 0x80000000u, "map entry");
+    if (m[8]) die("map entry refused");
+    return (u32 *)m[9];
+}
+#endif
+
 static void client_send(u32 service, u32 reply)
 {
     for (int i = 0; i < 1250; i++) data[i] = i * 2654435761u;
@@ -155,6 +166,18 @@ int main(void)
     if (sc(-46, task(), (long)&self, 0, 0, 0, 0, 0) || self != (u32)sc(20, 0, 0, 0, 0, 0, 0, 0))
         die("pid_for_task");
     say("ok   task port carried; pid_for_task\n");
+#ifndef FORK
+    zero(); m[6] = 1; m[9] = 19 << 8;           /* make_memory_entry_64 */
+    m[13] = 8192; m[16] = 0x20003;              /* new memory, read and write */
+    call(task(), 3825, 68, 0x80000000u, "memory entry");
+    u32 entry = m[7];
+    u32 *mine = map_entry(task(), entry);
+    mine[1500] = 0xCAFEF00D;
+    u32 *theirs = map_entry(0x9999, entry);     /* stands for another task */
+    if ((u32)theirs < 0x78000000u || theirs == mine) die("window address");
+    if (theirs[1500] != 0xCAFEF00D) die("window contents");
+    say("ok   entry mapped into another task's window\n");
+#endif
 #ifdef FORK
     long parent = sc(20, 0, 0, 0, 0, 0, 0, 0);
     long pid = sc(2, 0, 0, 0, 0, 0, 0, 0), child;

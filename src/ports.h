@@ -14,5 +14,6 @@ void ports_watch_check(const char *after, uint32_t id, uint32_t a, uint32_t b);
 uint32_t ports_msg(ppc_cpu *c, uint32_t msg, uint32_t option, uint32_t send_size,
                    uint32_t rcv_size, uint32_t rcv_name, uint32_t timeout);
 void ports_before_native_exec(void);
+int ports_other_task(uint32_t name);
 uint32_t ports_task_pid(uint32_t task, uint32_t *pid);
 #endif

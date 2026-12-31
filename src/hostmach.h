@@ -21,6 +21,10 @@ int task_set_special_port(port_t, int, port_t);
 int mach_msg(void *, int, uint32_t, uint32_t, port_t, uint32_t, port_t);
 void mach_msg_destroy(void *);
 int vm_deallocate(port_t, uintptr_t, uintptr_t);
+int mach_make_memory_entry_64(port_t, uint64_t *size, uint64_t offset, int prot,
+                              port_t *entry, port_t parent);
+int vm_map(port_t, uintptr_t *at, uintptr_t size, uintptr_t mask, int flags,
+           port_t entry, uintptr_t offset, int copy, int prot, int max, int inherit);
 
 /* message header: host byte order. Descriptors are three words each. */
 struct hmsg { uint32_t bits, size, remote, local, reserved, id; };

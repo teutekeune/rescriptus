@@ -37,7 +37,7 @@ uint32_t screen_at;                 /* guest address of the screen, once mapped 
 #define ENTRY_PORT 0xF4000000u      /* + slot */
 #define MAP_MEM_NAMED_CREATE 0x20000u
 #define ENTRIES 64
-static struct { uint32_t addr, size; } entries[ENTRIES];
+static struct { uint32_t addr, size; port_t host; } entries[ENTRIES];
 static unsigned nentries;
 
 /* the screen that is offered to the guest: the iPad mini's, 32-bit xRGB */
@@ -108,6 +108,46 @@ static uint32_t reply_port(ppc_cpu *c, uint32_t msg, uint32_t rcv_size, uint32_t
     return 0;
 }
 
+/* vm_map of one of our entries into another guest process: share the pages
+ * behind it with that process's window. Returns a kern_return_t. */
+static int map_into(ppc_cpu *c, int pid, port_t task, uint32_t i, uint64_t offset,
+                    uint32_t len, uint32_t *at)
+{
+    static struct { int pid; uint32_t used; } clients[16];
+    static unsigned next_client;
+    uint32_t whole = (entries[i].size + 4095) & ~4095u;
+    len = (len + 4095) & ~4095u;
+    if (!len || (offset & 4095) || offset > whole || len > whole - offset) return 4;
+    if (!entries[i].addr && darwin_vm_allocate(c, &entries[i].addr, whole, 0))
+        return KERN_NO_SPACE;
+    if (!guest_ok(c, entries[i].addr, whole)) return 1;
+    if (!entries[i].host) {
+        uint64_t size = whole;
+        int ret = mach_make_memory_entry_64(mach_task_self_, &size,
+                      (uintptr_t)guest_ptr(c, entries[i].addr), 3, &entries[i].host, 0);
+        rc_log("share: entry for %u bytes at %x -> %x, %u bytes\n", whole,
+               entries[i].addr, ret, (unsigned)size);
+        if (ret || size < whole) { entries[i].host = 0; return ret ? ret : 4; }
+    }
+    uint32_t base = gmem_window_of(pid), k = 0;
+    if (!base) { rc_log("share: pid %d has no window\n", pid); return 4; }
+    while (k < 16 && clients[k].pid != pid) k++;
+    if (k == 16) {
+        k = next_client++ % 16;
+        clients[k].pid = pid;
+        clients[k].used = 0;
+    }
+    if (len > WINDOW_SIZE - clients[k].used) return KERN_NO_SPACE;
+    uintptr_t host = base + clients[k].used;
+    /* VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE, over the reservation; shared */
+    int ret = vm_map(task, &host, len, 0, 0x4000, entries[i].host, offset, 0, 3, 3, 0);
+    rc_log("share: map %u bytes into pid %d at %x -> %x\n", len, pid, (unsigned)host, ret);
+    if (ret) return ret;
+    *at = WINDOW_BASE + clients[k].used;
+    clients[k].used += len;
+    return 0;
+}
+
 /* returns the trap's result: 0, or a mach_msg error */
 uint32_t mach_message(ppc_cpu *c, uint32_t msg, uint32_t rcv_size)
 {
@@ -173,6 +213,23 @@ uint32_t mach_message(ppc_cpu *c, uint32_t msg, uint32_t rcv_size)
                        arg[2], ret, (unsigned)name);
             goto reply;
         }
+    }
+
+    int other = id >= 3800 && id < 3900 ? ports_other_task(be32(m + 8)) : 0;
+    if (other) {
+        ret = 4;
+        if ((id == 3812 || id == 3826) && guest_ok(c, msg, id == 3826 ? 72 : 68)) {
+            uint32_t i = be32(m + 28) - ENTRY_PORT, at = 0;
+            uint64_t offset = be32(m + 64);
+            if (id == 3826) offset = offset << 32 | be32(m + 68);
+            if (i < nentries && (be32(m + 60) & 1))         /* anywhere only */
+                ret = map_into(c, other, be32(m + 8), i, offset, be32(m + 52), &at);
+            if (!ret) { out[0] = at; size = 40; }
+        } else if (id == 3802) {
+            ret = 0;                        /* the window is not reused */
+        }
+        if (ret) rc_log("share: vm message %u for pid %d -> %x\n", id, other, ret);
+        goto reply;
     }
 
     switch (id) {
@@ -364,6 +421,7 @@ uint32_t mach_message(ppc_cpu *c, uint32_t msg, uint32_t rcv_size)
         uint32_t bytes = be32(m + 52), offset = be32(m + 60), perm = be32(m + 64);
         if (nentries == ENTRIES || be32(m + 48) || be32(m + 56)) { ret = 4; break; }
         entries[nentries].size = bytes;
+        entries[nentries].host = 0;
         entries[nentries].addr = perm & MAP_MEM_NAMED_CREATE ? 0 : offset;
         put32(m, 0x80001200); put32(m + 4, 56); put32(m + 8, 0);
         put32(m + 12, local); put32(m + 16, 0); put32(m + 20, id + 100);
