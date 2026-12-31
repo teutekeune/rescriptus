@@ -55,6 +55,8 @@ uint32_t nameserver_handle(void *buf, port_t original)
     } else if (id == 402 || id == 404) {                /* check_in, look_up */
         if (get_name(m + 32, end, name)) goto bad;
         int i = find(name);
+        rc_log("bootstrap %s %s: %s\n", id == 404 ? "look up" : "check in", name,
+               i < 0 ? "new name" : "registered");
         if (id == 404) {
             if (i < 0) ret = UNKNOWN_SERVICE; else give = table[i].port;
         } else if (i >= 0) {
@@ -70,6 +72,8 @@ uint32_t nameserver_handle(void *buf, port_t original)
         if (!(h->bits & COMPLEX) || get_name(m + 48, end, name)) goto bad;
         port_t p = w[7];
         int i = find(name);
+        rc_log("bootstrap register %s: port %x%s\n", name, (unsigned)p,
+               i < 0 ? "" : ", name already there");
         if (i >= 0) {
             if (p) { ret = SERVICE_ACTIVE; mach_port_deallocate(mach_task_self_, p); }
             else { mach_port_deallocate(mach_task_self_, table[i].port); table[i].port = 0; }

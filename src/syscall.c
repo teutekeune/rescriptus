@@ -397,7 +397,8 @@ int darwin_syscall(ppc_cpu *c)
     case -31:                                                    /* mach_msg */
         /* messages to the emulated kernel objects are answered here */
         if (ports_on && !(guest_ok(c, r[3], 24) &&
-                          be32(guest_ptr(c, r[3] + 8)) >= 0xF0000000u && (r[4] & 1)))
+                          be32(guest_ptr(c, r[3] + 8)) >= 0xF0000000u && (r[4] & 1) &&
+                          be32(guest_ptr(c, r[3] + 8)) != 0xFFFFFFFFu))     /* dead */
             r[3] = ports_msg(c, r[3], r[4], r[5], r[6], r[7], r[8]);
         else
             r[3] = mach_message(c, r[3], r[6]);

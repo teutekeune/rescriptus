@@ -70,6 +70,11 @@ static uint32_t send_msg(ppc_cpu *c, uint32_t at, uint32_t option, uint32_t size
         }
     }
     BLOCKING(ret = mach_msg(w, SEND | (option & SEND_TIMEOUT), size, 0, 0, timeout, 0));
+    if (ret) {
+        static int logged;                  /* the first few are enough */
+        if (logged < 20 && ++logged)
+            rc_log("mach send of message %u to %x failed: %x\n", w[5], w[2], ret);
+    }
     if (!ret)
         for (int i = 0; i < nrelease; i++) darwin_vm_free(c, release[i].at, release[i].len);
 out:
@@ -104,6 +109,7 @@ static uint32_t receive_msg(ppc_cpu *c, uint32_t at, uint32_t option, uint32_t m
             uint32_t *d = w + 7 + 3 * i;
             uint32_t a = d[0], n = d[1], k = d[2], type = k >> 24;
             if (type == 0) {
+                if (a == 0xFFFFFFFFu) rc_log("message %u carried a dead port\n", w[5]);
                 d[0] = swap(a); d[1] = 0; d[2] = swap((k >> 16 & 0xFF) << 8);
                 continue;
             }
