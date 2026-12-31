@@ -69,6 +69,8 @@ static uint32_t send_msg(ppc_cpu *c, uint32_t at, uint32_t option, uint32_t size
             if (dealloc && bytes) { release[nrelease].at = a; release[nrelease++].len = bytes; }
         }
     }
+    if (w[5] == 403 && (w[0] & COMPLEX) && size >= 40)      /* bootstrap_register */
+        rc_log("registering port %x, disposition %u\n", w[7], w[9] >> 16 & 0xFF);
     BLOCKING(ret = mach_msg(w, SEND | (option & SEND_TIMEOUT), size, 0, 0, timeout, 0));
     if (ret) {
         static int logged;                  /* the first few are enough */
