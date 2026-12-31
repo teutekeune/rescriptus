@@ -78,6 +78,15 @@ static void watch(port_t p)
         if (!watched[i]) { watched[i] = p; break; }
 }
 
+/* what a refused message named, and what rights we hold for each name */
+static void log_port(const char *what, port_t name, uint32_t disposition)
+{
+    uint32_t type = 0;
+    int ret = mach_port_type(mach_task_self_, name, &type);
+    rc_log("  %s %x, disposition %u, ret %x, type %x\n", what, (unsigned)name,
+           disposition, ret, type);
+}
+
 static uint32_t send_msg(ppc_cpu *c, uint32_t at, uint32_t option, uint32_t size,
                          uint32_t timeout)
 {
@@ -128,7 +137,19 @@ static uint32_t send_msg(ppc_cpu *c, uint32_t at, uint32_t option, uint32_t size
     if (ret) {
         static int logged;                  /* the first few are enough */
         if (logged < 20 && ++logged)
+        {
             rc_log("mach send of message %u to %x failed: %x\n", w[5], w[2], ret);
+            log_port("destination", w[2], w[0] & 0xFF);
+            if (w[3]) log_port("reply", w[3], w[0] >> 8 & 0xFF);
+            for (uint32_t i = 0; i < ndesc; i++) {
+                const uint32_t *d = w + 7 + 3 * i;
+                uint32_t type = d[2] >> 24, disposition = d[2] >> 16 & 0xFF;
+                if (type == 0) log_port("carried", d[0], disposition);
+                else if (type == 2 && port_copies[i])
+                    for (uint32_t j = 0; j < d[1] && j < 4; j++)
+                        log_port("in array", port_copies[i][j], disposition);
+            }
+        }
     }
     if (!ret)
         for (int i = 0; i < nrelease; i++) darwin_vm_free(c, release[i].at, release[i].len);
@@ -313,6 +334,7 @@ int mach_port_type(port_t t, port_t n, uint32_t *y) { (void)t; (void)n; (void)y;
 int mach_port_deallocate(port_t t, port_t n) { (void)t; (void)n; return 4; }
 int mach_port_mod_refs(port_t t, port_t n, int r, int d) { (void)t; (void)n; (void)r; (void)d; return 4; }
 int mach_port_move_member(port_t t, port_t a, port_t b) { (void)t; (void)a; (void)b; return 4; }
+int mach_port_get_attributes(port_t t, port_t n, int f, int *i, uint32_t *c) { (void)t; (void)n; (void)f; (void)i; (void)c; return 4; }
 int mach_port_insert_right(port_t t, port_t n, port_t p, int d) { (void)t; (void)n; (void)p; (void)d; return 4; }
 int task_get_special_port(port_t t, int w, port_t *p) { (void)t; (void)w; (void)p; return 4; }
 int task_set_special_port(port_t t, int w, port_t p) { (void)t; (void)w; (void)p; return 4; }

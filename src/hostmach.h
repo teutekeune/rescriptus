@@ -13,6 +13,7 @@ int mach_port_type(port_t task, port_t name, uint32_t *type);
 int mach_port_deallocate(port_t, port_t);
 int mach_port_mod_refs(port_t, port_t, int, int);
 int mach_port_move_member(port_t, port_t, port_t);
+int mach_port_get_attributes(port_t, port_t, int, int *, uint32_t *);
 int mach_port_insert_right(port_t, port_t, port_t, int);
 int task_get_special_port(port_t, int, port_t *);
 int task_set_special_port(port_t, int, port_t);

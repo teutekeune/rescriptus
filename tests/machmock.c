@@ -21,6 +21,14 @@ int mach_port_type(port_t t, port_t n, uint32_t *y) { (void)t; (void)n; *y = 1u 
 int mach_port_deallocate(port_t t, port_t n) { (void)t; (void)n; return 0; }
 int mach_port_mod_refs(port_t t, port_t n, int r, int d) { (void)t; (void)n; (void)r; (void)d; return 0; }
 int mach_port_move_member(port_t t, port_t a, port_t b) { (void)t; (void)a; (void)b; return 0; }
+int mach_port_get_attributes(port_t t, port_t n, int flavor, int *info, uint32_t *count)
+{
+    (void)t; (void)n;
+    if (flavor != 1 || !*count) return 4;       /* only the queue limit */
+    info[0] = 5;
+    *count = 1;
+    return 0;
+}
 int mach_port_insert_right(port_t t, port_t n, port_t p, int d) { (void)t; (void)n; (void)p; (void)d; return 0; }
 int task_get_special_port(port_t t, int w, port_t *p) { (void)t; (void)w; *p = BOOT; return 0; }
 int task_set_special_port(port_t t, int w, port_t p) { (void)t; (void)w; (void)p; return 0; }

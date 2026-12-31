@@ -114,7 +114,7 @@ uint32_t mach_message(ppc_cpu *c, uint32_t msg, uint32_t rcv_size)
     if (!guest_ok(c, msg, 24)) return 0x10000003;   /* MACH_SEND_INVALID_DEST */
     uint8_t *m = guest_ptr(c, msg);
     uint32_t local = be32(m + 12), id = be32(m + 20), size = 36, ret = 0;
-    uint32_t arg[4] = {0}, out[4] = {0};
+    uint32_t arg[4] = {0}, out[12] = {0};
     for (int i = 0; i < 4; i++)                     /* body after NDR */
         if (guest_ok(c, msg + 32 + 4 * i, 4)) arg[i] = be32(m + 32 + 4 * i);
 
@@ -135,6 +135,18 @@ uint32_t mach_message(ppc_cpu *c, uint32_t msg, uint32_t rcv_size)
                                          be32(m + 36) >> 8 & 0xFF);
             break;
         case 3213: case 3218: break;            /* notifications, limits: no */
+        case 3217: {    /* mach_port_get_attributes(name, flavor, count) */
+            int info[10] = {0};             /* the longest is receive status */
+            uint32_t count = arg[2] < 10 ? arg[2] : 10;
+            ret = mach_port_get_attributes(self, arg[0], arg[1], info, &count);
+            rc_log("port attributes(%x, flavor %u) -> %x\n", arg[0], arg[1], ret);
+            if (ret) break;
+            if (count > 10) count = 10;
+            out[0] = count;
+            for (uint32_t i = 0; i < count; i++) out[1 + i] = info[i];
+            size = 40 + 4 * count;
+            break;
+        }
         case 3410:      /* task_set_special_port: descriptor, NDR, which */
             if (!guest_ok(c, msg, 52) || be32(m + 48) != BOOTSTRAP_PORT) { ret = 4; break; }
             ret = task_set_special_port(self, BOOTSTRAP_PORT, be32(m + 28));

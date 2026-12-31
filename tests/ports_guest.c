@@ -141,6 +141,10 @@ int main(void)
     look_up(bp, "no.such.service", &err);
     if (err != 1102) die("unknown name");
     say("ok   registered; unknown names are refused\n");
+    zero(); m[8] = service; m[9] = 1; m[10] = 1;    /* port limits */
+    call(task(), 3217, 44, 0, "port attributes");
+    if (m[1] != 44 || m[8] || m[9] != 1 || m[10] != 5) die("queue limit");
+    say("ok   port attributes\n");
 #ifdef FORK
     long parent = sc(20, 0, 0, 0, 0, 0, 0, 0);
     long pid = sc(2, 0, 0, 0, 0, 0, 0, 0), child;
