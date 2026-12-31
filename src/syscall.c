@@ -413,6 +413,13 @@ int darwin_syscall(ppc_cpu *c)
         r[3] = 0;
         return -1;
     }
+    case -46: {                             /* pid_for_task(task, &pid) */
+        uint32_t pid = 0;
+        if (!guest_ok(c, r[4], 4)) { r[3] = 5; return -1; }
+        r[3] = ports_task_pid(r[3], &pid);
+        if (!r[3]) put32(guest_ptr(c, r[4]), pid);
+        return -1;
+    }
     case -59: case -60: case -61:                       /* give up the processor */
         threads_yield();
         r[3] = 0;

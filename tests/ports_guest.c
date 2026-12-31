@@ -145,6 +145,16 @@ int main(void)
     call(task(), 3217, 44, 0, "port attributes");
     if (m[1] != 44 || m[8] || m[9] != 1 || m[10] != 5) die("queue limit");
     say("ok   port attributes\n");
+    zero(); m[6] = 1; m[7] = task(); m[9] = 19 << 8;    /* carry task_self */
+    m[0] = 0x80000000u | 19; m[1] = 40; m[2] = service; m[5] = 7200;
+    msg(1, 40, 0, 0, "send task");
+    zero();
+    msg(2 | 0x100, 0, sizeof m, service, "receive task");
+    if (m[5] != 7200 || !m[7] || m[7] == task()) die("task port not translated");
+    u32 self = 0;
+    if (sc(-46, task(), (long)&self, 0, 0, 0, 0, 0) || self != (u32)sc(20, 0, 0, 0, 0, 0, 0, 0))
+        die("pid_for_task");
+    say("ok   task port carried; pid_for_task\n");
 #ifdef FORK
     long parent = sc(20, 0, 0, 0, 0, 0, 0, 0);
     long pid = sc(2, 0, 0, 0, 0, 0, 0, 0), child;

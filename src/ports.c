@@ -112,6 +112,13 @@ static uint32_t send_msg(ppc_cpu *c, uint32_t at, uint32_t option, uint32_t size
             uint32_t a = swap(d[0]), n = swap(d[1]), k = swap(d[2]);
             uint32_t type = k & 0xFF, disp = k >> 8 & 0xFF, dealloc = k >> 24;
             if (type == 0) {                            /* one port */
+                /* The task name we made up means nothing to the kernel: the
+                 * receiver gets this process's real task port. A move would
+                 * take our own right away, so copy instead. */
+                if (a == FAKE_TASK) {
+                    a = mach_task_self_;
+                    if (disp == MOVE_SEND) disp = COPY_SEND;
+                }
                 d[0] = a; d[1] = 0; d[2] = disp << 16;
                 continue;
             }
@@ -213,6 +220,18 @@ static uint32_t receive_msg(ppc_cpu *c, uint32_t at, uint32_t option, uint32_t m
     for (uint32_t i = body / 4; i < total / 4; i++) w[i] = swap(w[i]);
     memcpy(guest_ptr(c, at), w, total);
     free(w);
+    return ret;
+}
+
+/* pid_for_task: 0 or a kern_return_t */
+uint32_t ports_task_pid(uint32_t task, uint32_t *pid)
+{
+    int host = 0;
+    if (task == FAKE_TASK || task == 0x303) { *pid = getpid(); return 0; }
+    if (!ports_on) return 5;                            /* KERN_FAILURE */
+    int ret = pid_for_task(task, &host);
+    *pid = host;
+    rc_log("pid_for_task(%x) -> %d, ret %x\n", (unsigned)task, host, ret);
     return ret;
 }
 
@@ -336,6 +355,7 @@ int mach_port_mod_refs(port_t t, port_t n, int r, int d) { (void)t; (void)n; (vo
 int mach_port_move_member(port_t t, port_t a, port_t b) { (void)t; (void)a; (void)b; return 4; }
 int mach_port_get_attributes(port_t t, port_t n, int f, int *i, uint32_t *c) { (void)t; (void)n; (void)f; (void)i; (void)c; return 4; }
 int mach_port_insert_right(port_t t, port_t n, port_t p, int d) { (void)t; (void)n; (void)p; (void)d; return 4; }
+int pid_for_task(port_t t, int *p) { (void)t; (void)p; return 4; }
 int task_get_special_port(port_t t, int w, port_t *p) { (void)t; (void)w; (void)p; return 4; }
 int task_set_special_port(port_t t, int w, port_t p) { (void)t; (void)w; (void)p; return 4; }
 int mach_msg(void *m, int o, uint32_t s, uint32_t r, port_t n, uint32_t t, port_t x)
