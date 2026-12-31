@@ -335,6 +335,45 @@ static void shm_name(const char *guest, char out[16])
     snprintf(out, 16, "/rc.%08x", h);
 }
 
+/* mach_msg and mach_msg_overwrite (trap -32), which differs in receiving into
+ * a second buffer when r10 is set. Scatter lists are not supported. */
+static uint32_t do_mach_msg(ppc_cpu *c, uint32_t msg, uint32_t option, uint32_t send_size,
+                            uint32_t rcv_size, uint32_t rcv_name, uint32_t timeout,
+                            uint32_t rcv_msg)
+{
+    int apart = (option & 2) && rcv_msg && rcv_msg != msg;
+    /* messages to the emulated kernel objects are answered here */
+    int ours = !ports_on || (guest_ok(c, msg, 24) && (option & 1) &&
+                             be32(guest_ptr(c, msg + 8)) >= 0xF0000000u &&
+                             be32(guest_ptr(c, msg + 8)) != 0xFFFFFFFFu);   /* dead */
+    if (!ours) {
+        if (!apart) return ports_msg(c, msg, option, send_size, rcv_size, rcv_name, timeout);
+        uint32_t ret = ports_msg(c, msg, option & ~2u, send_size, rcv_size, rcv_name, timeout);
+        if (ret) return ret;
+        return ports_msg(c, rcv_msg, option & ~1u, send_size, rcv_size, rcv_name, timeout);
+    }
+    if (!apart) return mach_message(c, msg, rcv_size);
+
+    /* The reply is built over the request, so put the request back afterwards. */
+    if (rcv_size > 65536 || !guest_ok(c, msg, rcv_size) || !guest_ok(c, rcv_msg, rcv_size))
+        return 0x10004004;                                  /* MACH_RCV_TOO_LARGE */
+    uint8_t *saved = malloc(rcv_size ? rcv_size : 1);
+    if (!saved) return 0x10004004;
+    memcpy(saved, guest_ptr(c, msg), rcv_size);
+    uint32_t ret = mach_message(c, msg, rcv_size);
+    uint32_t size = !ret && rcv_size >= 8 ? be32(guest_ptr(c, msg + 4)) : 0;
+    if (size > rcv_size) size = rcv_size;
+    /* Take the reply out before restoring: the two buffers may overlap. */
+    uint8_t *reply = size ? malloc(size) : NULL;
+    if (reply) memcpy(reply, guest_ptr(c, msg), size);
+    else if (size) ret = 0x10004004;
+    memcpy(guest_ptr(c, msg), saved, rcv_size);
+    if (reply) memcpy(guest_ptr(c, rcv_msg), reply, size);
+    free(reply);
+    free(saved);
+    return ret;
+}
+
 int darwin_syscall(ppc_cpu *c)
 {
     uint32_t *r = c->gpr;
@@ -395,13 +434,10 @@ int darwin_syscall(ppc_cpu *c)
         r[3] = 0;
         return -1;
     case -31:                                                    /* mach_msg */
-        /* messages to the emulated kernel objects are answered here */
-        if (ports_on && !(guest_ok(c, r[3], 24) &&
-                          be32(guest_ptr(c, r[3] + 8)) >= 0xF0000000u && (r[4] & 1) &&
-                          be32(guest_ptr(c, r[3] + 8)) != 0xFFFFFFFFu))     /* dead */
-            r[3] = ports_msg(c, r[3], r[4], r[5], r[6], r[7], r[8]);
-        else
-            r[3] = mach_message(c, r[3], r[6]);
+        r[3] = do_mach_msg(c, r[3], r[4], r[5], r[6], r[7], r[8], 0);
+        return -1;
+    case -32:                                            /* mach_msg_overwrite */
+        r[3] = do_mach_msg(c, r[3], r[4], r[5], r[6], r[7], r[8], r[10]);
         return -1;
     }
 
