@@ -21,6 +21,26 @@
 #include "ports.h"
 #include "signals.h"
 #include "threads.h"
+
+#ifdef __APPLE__
+#include <mach/mach_time.h>
+#else
+#include <time.h>
+#endif
+
+/* The guest's time base, as the interpreter computes it for mftb: 40 ns ticks. */
+static uint64_t guest_ticks(void)
+{
+#ifdef __APPLE__
+    mach_timebase_info_data_t tb;
+    mach_timebase_info(&tb);
+    return mach_absolute_time() * tb.numer / tb.denom / 40;
+#else
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return ((uint64_t)t.tv_sec * 1000000000u + (uint64_t)t.tv_nsec) / 40;
+#endif
+}
 uint32_t mach_reply_port(void);
 
 #define PAGE  4096u
@@ -358,6 +378,16 @@ int darwin_syscall(ppc_cpu *c)
         threads_yield();
         r[3] = 0;
         return -1;
+    case -90: {                             /* mach_wait_until(deadline) */
+        uint64_t deadline = (uint64_t)r[3] << 32 | r[4], now;
+        r[3] = 0;
+        while ((now = guest_ticks()) < deadline) {
+            if (signals_pending()) { r[3] = 14; break; }    /* KERN_ABORTED */
+            uint64_t left = deadline - now;                 /* in short naps, */
+            BLOCKING(usleep(left > 250000 ? 10000 : left / 25 + 1)); /* so a signal is seen */
+        }
+        return -1;
+    }
     case -89:                               /* mach_timebase_info: 40 ns a tick */
         if (!guest_ok(c, r[3], 8)) { r[3] = 1; return -1; }
         put32(guest_ptr(c, r[3]), 40);
