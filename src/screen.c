@@ -75,6 +75,10 @@ static void *present(void *arg)
         for (int i = 0; i < s.w * s.h; i++) sum = sum * 31 + g[i];
         if (sum == last) continue;
         last = sum;
+        /* say what is there, so a black panel can be told from a blank buffer */
+        int lit = 0;
+        for (int i = 0; i < s.w * s.h; i++) lit += (__builtin_bswap32(g[i]) & 0xFFFFFF) != 0;
+        rc_log("screen: frame copied, %d of %d pixels not black\n", lit, s.w * s.h);
         s.lock(s.surface, 0, 0);
         uint8_t *out = s.base(s.surface);
         size_t stride = s.stride(s.surface);
