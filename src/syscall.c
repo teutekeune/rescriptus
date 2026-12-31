@@ -532,6 +532,18 @@ int darwin_syscall(ppc_cpu *c)
     case 43: ret = getegid(); break;
     case 47: ret = getgid(); break;
     case 327: break;                                    /* issetugid: no */
+    case 79: {                                          /* getgroups(n, gids) */
+        gid_t ids[64];
+        int n = getgroups(64, ids);
+        if (n < 0) { err = guest_errno(errno); break; }
+        if (n > 16) n = 16;                     /* Tiger's NGROUPS_MAX */
+        ret = n;
+        if (!r[3]) break;                       /* only asking how many */
+        if ((int32_t)r[3] < n) { err = D_EINVAL; break; }
+        if (!guest_ok(c, r[4], 4 * n)) { err = D_EFAULT; break; }
+        for (int i = 0; i < n; i++) put32(guest_ptr(c, r[4] + 4 * i), ids[i]);
+        break;
+    }
     case 23: if (setuid(r[3])) err = guest_errno(errno); break;
     case 181: if (setgid(r[3])) err = guest_errno(errno); break;
     case 182: if (setegid(r[3])) err = guest_errno(errno); break;

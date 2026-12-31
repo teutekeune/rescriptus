@@ -10,6 +10,7 @@ pid_t getpid(void); uid_t getuid(void); uid_t geteuid(void);
 gid_t getgid(void); gid_t getegid(void);
 int setuid(uid_t), setgid(gid_t), seteuid(uid_t), setegid(gid_t);
 pid_t setsid(void);
+int getgroups(int, gid_t *);
 #define F_OK 0
 int dup(int), chdir(const char *), fchdir(int);
 ssize_t readlink(const char *, char *, size_t);

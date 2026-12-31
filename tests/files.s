@@ -86,6 +86,15 @@ _start:
  b fail13
 1: cmpwi 3,2
  bne fail13
+ li 3,0                 # getgroups(0, NULL): how many
+ li 4,0
+ sys 79,14
+ mr 27,3
+ li 3,16                # then the list, into the buffer
+ mr 4,22
+ sys 79,15
+ cmpw 3,27
+ bne fail15
  li 3,0
 die:
  li 0,1
@@ -104,3 +113,5 @@ die:
  fails 11
  fails 12
  fails 13
+ fails 14
+ fails 15
