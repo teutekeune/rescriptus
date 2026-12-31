@@ -138,6 +138,7 @@ static int do_exec(ppc_cpu *c, uint32_t path_at, uint32_t argv_at, uint32_t env_
 
     fflush(NULL);
     if (kind != 1 && !line[0]) ports_before_native_exec();
+    if (getenv("RC_LOG")) rc_log("exec %s\n", path);      /* names the pid */
     execve(kind == 1 ? self : line[0] ? run[0] : first, run, env);
     return errno;
 }
@@ -310,6 +311,7 @@ int process_syscall(ppc_cpu *c, uint32_t number, int64_t *ret, int *err)
             pid_t guest = fork();
             if (guest > 0) {
                 int status = 0;
+                rc_log("witness: watching %d\n", (int)guest);
                 while (waitpid(guest, &status, 0) < 0 && errno == EINTR) {}
                 if (status & 0x7F)
                     rc_log("witness: %d killed by signal %d\n", (int)guest, status & 0x7F);
