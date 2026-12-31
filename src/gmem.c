@@ -3,8 +3,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include "gmem.h"
+#include "syscall.h"
 
 #define CHUNK (1u << 20)
 static uint32_t table[4096];
@@ -17,8 +19,10 @@ void gmem_publish(void)
     if (!window) return;
     snprintf(path, sizeof path, "/tmp/rc-window.%d", (int)getpid());
     unlink(path);
-    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0600);
-    if (fd < 0) return;
+    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0644);
+    if (fd < 0) { rc_log("share: cannot create %s, errno %d\n", path, errno); return; }
+    /* the reader may be another user: WindowServer gives up root */
+    fchmod(fd, 0644);
     if (write(fd, &window, sizeof window) != sizeof window) unlink(path);
     close(fd);
 }
@@ -29,7 +33,7 @@ uint32_t gmem_window_of(int pid)
     uint32_t at = 0;
     snprintf(path, sizeof path, "/tmp/rc-window.%d", pid);
     int fd = open(path, O_RDONLY);
-    if (fd < 0) return 0;
+    if (fd < 0) { rc_log("share: cannot open %s, errno %d\n", path, errno); return 0; }
     if (read(fd, &at, sizeof at) != sizeof at) at = 0;
     close(fd);
     return at;
@@ -56,6 +60,8 @@ int gmem_init(ppc_cpu *c, uint8_t *low, uint32_t low_size)
             present[m] = 1;
         }
         gmem_publish();
+    } else {
+        rc_log("share: no room for the window, errno %d\n", errno);
     }
     return 0;
 }
