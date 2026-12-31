@@ -169,6 +169,16 @@ uint32_t mach_message(ppc_cpu *c, uint32_t msg, uint32_t rcv_size)
         case 3206: ret = mach_port_deallocate(self, arg[0]); break;
         case 3208: ret = mach_port_mod_refs(self, arg[0], arg[1], arg[2]); break;
         case 3212: ret = mach_port_move_member(self, arg[0], arg[1]); break;
+        case 3226: ret = mach_port_insert_member(self, arg[0], arg[1]); break;
+        case 3227: ret = mach_port_extract_member(self, arg[0], arg[1]); break;
+        case 3201:                                  /* mach_port_type */
+            ret = mach_port_type(self, arg[0], &out[0]);
+            if (!ret) size = 40;
+            break;
+        case 3207:                                  /* mach_port_get_refs */
+            ret = mach_port_get_refs(self, arg[0], arg[1], &out[0]);
+            if (!ret) size = 40;
+            break;
         case 3214:                  /* one descriptor, NDR, then the new name */
             if (!guest_ok(c, msg, 52)) { ret = 4; break; }
             ret = mach_port_insert_right(self, be32(m + 48), be32(m + 28),
@@ -207,8 +217,9 @@ uint32_t mach_message(ppc_cpu *c, uint32_t msg, uint32_t rcv_size)
         if (handled) {
             ports_watch_check("port op", id, arg[0], arg[1]);
             /* who made or dropped a right: 3204 allocate, 3205 destroy,
-             * 3206 deallocate, 3208 mod_refs, 3212 move, 3214 insert */
-            if (id >= 3204 && id <= 3214)
+             * 3206 deallocate, 3208 mod_refs, 3212 move, 3214 insert, 3226 and
+             * 3227 into and out of a set */
+            if ((id >= 3204 && id <= 3214) || id == 3226 || id == 3227)
                 rc_log("port op %u(%x, %x, %x) -> %x, new %x\n", id, arg[0], arg[1],
                        arg[2], ret, (unsigned)name);
             goto reply;

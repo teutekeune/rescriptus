@@ -156,6 +156,16 @@ int main(void)
     call(task(), 3217, 44, 0, "port attributes");
     if (m[1] != 44 || m[8] || m[9] != 1 || m[10] != 5) die("queue limit");
     say("ok   port attributes\n");
+    for (u32 id = 3226; id <= 3227; id++) {             /* into and out of a set */
+        zero(); m[8] = service; m[9] = 0x1234;
+        call(task(), id, 40, 0, "port set member");
+        if (m[1] != 36 || m[8]) die("port set member refused");
+    }
+    zero(); m[8] = service; call(task(), 3201, 36, 0, "port type");
+    if (m[1] != 40 || m[8] || !m[9]) die("port type");
+    zero(); m[8] = service; call(task(), 3207, 40, 0, "port refs");
+    if (m[1] != 40 || m[8] || m[9] != 7) die("port refs");
+    say("ok   port set members, type and refs\n");
     zero(); m[6] = 1; m[7] = task(); m[9] = 19 << 8;    /* carry task_self */
     m[0] = 0x80000000u | 19; m[1] = 40; m[2] = service; m[5] = 7200;
     msg(1, 40, 0, 0, "send task");

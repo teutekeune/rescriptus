@@ -31,6 +31,9 @@ int mach_port_get_attributes(port_t t, port_t n, int flavor, int *info, uint32_t
     *count = 1;
     return 0;
 }
+int mach_port_insert_member(port_t t, port_t a, port_t b) { (void)t; (void)a; (void)b; return 0; }
+int mach_port_extract_member(port_t t, port_t a, port_t b) { (void)t; (void)a; (void)b; return 0; }
+int mach_port_get_refs(port_t t, port_t n, int r, uint32_t *c) { (void)t; (void)n; (void)r; *c = 7; return 0; }
 int mach_port_insert_right(port_t t, port_t n, port_t p, int d) { (void)t; (void)n; (void)p; (void)d; return 0; }
 int pid_for_task(port_t t, int *p) { (void)t; *p = getpid(); return 0; }
 int task_for_pid(port_t t, int p, port_t *n) { (void)t; (void)p; (void)n; return 5; }

@@ -401,6 +401,9 @@ int mach_port_type(port_t t, port_t n, uint32_t *y) { (void)t; (void)n; (void)y;
 int mach_port_deallocate(port_t t, port_t n) { (void)t; (void)n; return 4; }
 int mach_port_mod_refs(port_t t, port_t n, int r, int d) { (void)t; (void)n; (void)r; (void)d; return 4; }
 int mach_port_move_member(port_t t, port_t a, port_t b) { (void)t; (void)a; (void)b; return 4; }
+int mach_port_insert_member(port_t t, port_t a, port_t b) { (void)t; (void)a; (void)b; return 4; }
+int mach_port_extract_member(port_t t, port_t a, port_t b) { (void)t; (void)a; (void)b; return 4; }
+int mach_port_get_refs(port_t t, port_t n, int r, uint32_t *c) { (void)t; (void)n; (void)r; (void)c; return 4; }
 int mach_port_get_attributes(port_t t, port_t n, int f, int *i, uint32_t *c) { (void)t; (void)n; (void)f; (void)i; (void)c; return 4; }
 int mach_port_insert_right(port_t t, port_t n, port_t p, int d) { (void)t; (void)n; (void)p; (void)d; return 4; }
 int pid_for_task(port_t t, int *p) { (void)t; (void)p; return 4; }
