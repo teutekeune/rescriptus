@@ -303,6 +303,21 @@ int process_syscall(ppc_cpu *c, uint32_t number, int64_t *ret, int *err)
         if (pid < 0) { e = errno; break; }
         *ret = pid ? pid : getppid();
         r[4] = pid == 0;                        /* libc tells them apart by r4 */
+        /* Diagnosis, with RC_WITNESS: a process stays behind to say how each
+         * forked guest ends, which even SIGKILL cannot hide. The guest then has
+         * another pid than its parent was given. */
+        if (!pid && getenv("RC_WITNESS")) {
+            pid_t guest = fork();
+            if (guest > 0) {
+                int status = 0;
+                while (waitpid(guest, &status, 0) < 0 && errno == EINTR) {}
+                if (status & 0x7F)
+                    rc_log("witness: %d killed by signal %d\n", (int)guest, status & 0x7F);
+                else
+                    rc_log("witness: %d exited with %d\n", (int)guest, status >> 8);
+                _exit(status & 0x7F ? 128 + (status & 0x7F) : status >> 8);
+            }
+        }
         if (!pid) { signals_child(); threads_child(c); }
         /* a MAP_JIT region may not survive fork: the child gets its own */
         if (!pid && jit_init(4u << 20)) _exit(127);
@@ -314,6 +329,8 @@ int process_syscall(ppc_cpu *c, uint32_t number, int64_t *ret, int *err)
         if (r[6] && !guest_ok(c, r[6], 72)) { e = EFAULT; break; }
         pid_t pid;
         BLOCKING(pid = waitpid((int)r[3], &status, host));
+        if (pid > 0 && (status & 0x7F) && (status & 0x7F) != 0x7F)
+            rc_log("child %d was killed, host status %x\n", (int)pid, status);
         if (pid < 0) { e = errno; break; }
         if (r[4] && pid) put32(guest_ptr(c, r[4]), status_to_guest(status));
         if (r[6]) memset(guest_ptr(c, r[6]), 0, 72);    /* rusage: not kept */

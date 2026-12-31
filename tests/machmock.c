@@ -17,6 +17,7 @@ static struct { port_t to; uint32_t size, *msg; } queue[QUEUED];
 port_t mach_reply_port(void) { return next += 0x100; }
 int mach_port_allocate(port_t t, int r, port_t *n) { (void)t; (void)r; *n = next += 0x100; return 0; }
 int mach_port_destroy(port_t t, port_t n) { (void)t; (void)n; return 0; }
+int mach_port_type(port_t t, port_t n, uint32_t *y) { (void)t; (void)n; *y = 1u << 17; return 0; }
 int mach_port_deallocate(port_t t, port_t n) { (void)t; (void)n; return 0; }
 int mach_port_mod_refs(port_t t, port_t n, int r, int d) { (void)t; (void)n; (void)r; (void)d; return 0; }
 int mach_port_move_member(port_t t, port_t a, port_t b) { (void)t; (void)a; (void)b; return 0; }

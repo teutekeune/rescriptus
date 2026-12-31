@@ -13,6 +13,7 @@
 #include "ports.h"
 #include "threads.h"
 #include <errno.h>
+#include <pthread.h>
 #include "hostmach.h"
 
 #define LIFELINE 250                /* the name server exits when all copies close */
@@ -24,6 +25,58 @@ uint32_t nameserver_handle(void *buf, port_t original);
 
 static uint32_t swap(uint32_t v)
 { return v >> 24 | (v >> 8 & 0xFF00) | (v << 8 & 0xFF0000) | v << 24; }
+
+/* Temporary diagnosis: which call costs a registered service its receive right */
+#define WATCHED 8
+#define TYPE_RECEIVE (1u << 17)
+static port_t watched[WATCHED];
+static int watcher_pid;          /* a forked child has the list, not the rights */
+
+void ports_watch_check(const char *after, uint32_t id, uint32_t a, uint32_t b)
+{
+    for (int i = 0; i < WATCHED; i++) {
+        uint32_t type = 0;
+        if (!watched[i] || getpid() != watcher_pid) continue;
+        int ret = mach_port_type(mach_task_self_, watched[i], &type);
+        if (!ret && (type & TYPE_RECEIVE)) continue;
+        rc_log("watch: port %x lost its receive right (ret %x, type %x) after %s %u (%x, %x)\n",
+               (unsigned)watched[i], ret, type, after, id, a, b);
+        watched[i] = 0;
+    }
+}
+
+/* looks even when the program makes no port calls, and says it is alive */
+static void *watcher(void *arg)
+{
+    (void)arg;
+    for (int tick = 1; tick <= 60; tick++) {
+        usleep(500000);
+        ports_watch_check("timer", tick, 0, 0);
+        if (tick % 10) continue;
+        for (int i = 0; i < WATCHED; i++) {
+            uint32_t type = 0;
+            if (watched[i] && !mach_port_type(mach_task_self_, watched[i], &type))
+                rc_log("watch: %u s, port %x type %x\n", tick / 2,
+                       (unsigned)watched[i], type);
+        }
+    }
+    return NULL;
+}
+
+static void watch(port_t p)
+{
+    if (getpid() != watcher_pid) {
+        pthread_t t;
+        watcher_pid = getpid();
+        memset(watched, 0, sizeof watched);
+        if (pthread_create(&t, NULL, watcher, NULL)) rc_log("watch: no timer\n");
+    }
+    uint32_t type = 0;
+    int ret = mach_port_type(mach_task_self_, p, &type);
+    rc_log("watch: registering port %x, ret %x, type %x\n", (unsigned)p, ret, type);
+    for (int i = 0; i < WATCHED; i++)
+        if (!watched[i]) { watched[i] = p; break; }
+}
 
 static uint32_t send_msg(ppc_cpu *c, uint32_t at, uint32_t option, uint32_t size,
                          uint32_t timeout)
@@ -70,7 +123,7 @@ static uint32_t send_msg(ppc_cpu *c, uint32_t at, uint32_t option, uint32_t size
         }
     }
     if (w[5] == 403 && (w[0] & COMPLEX) && size >= 40)      /* bootstrap_register */
-        rc_log("registering port %x, disposition %u\n", w[7], w[9] >> 16 & 0xFF);
+        watch(w[7]);
     BLOCKING(ret = mach_msg(w, SEND | (option & SEND_TIMEOUT), size, 0, 0, timeout, 0));
     if (ret) {
         static int logged;                  /* the first few are enough */
@@ -149,6 +202,7 @@ uint32_t ports_msg(ppc_cpu *c, uint32_t msg, uint32_t option, uint32_t send_size
     if (option & SEND) ret = send_msg(c, msg, option, send_size, timeout);
     if (!ret && (option & RCV))
         ret = receive_msg(c, msg, option, rcv_size, rcv_name, timeout);
+    ports_watch_check("mach_msg option", option, rcv_name, ret);
     return ret;
 }
 
@@ -255,6 +309,7 @@ port_t mach_task_self_;
 port_t mach_reply_port(void) { return 0; }
 int mach_port_allocate(port_t t, int r, port_t *n) { (void)t; (void)r; (void)n; return 4; }
 int mach_port_destroy(port_t t, port_t n) { (void)t; (void)n; return 4; }
+int mach_port_type(port_t t, port_t n, uint32_t *y) { (void)t; (void)n; (void)y; return 4; }
 int mach_port_deallocate(port_t t, port_t n) { (void)t; (void)n; return 4; }
 int mach_port_mod_refs(port_t t, port_t n, int r, int d) { (void)t; (void)n; (void)r; (void)d; return 4; }
 int mach_port_move_member(port_t t, port_t a, port_t b) { (void)t; (void)a; (void)b; return 4; }

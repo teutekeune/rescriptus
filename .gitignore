@@ -1,1 +1,8 @@
 ios/out/
+Mac OS X Tiger.iso
+*.orig
+ppcrun
+ppcrun-mock
+ld64
+x86_64-linux-gnu/
+tests/out/

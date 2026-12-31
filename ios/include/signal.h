@@ -6,7 +6,8 @@ struct sigaction { sig_t sa_handler; sigset_t sa_mask; int sa_flags; };
 _Static_assert(sizeof(struct sigaction) == 12, "sigaction");
 int sigaction(int, const struct sigaction *, struct sigaction *);
 int sigprocmask(int, const sigset_t *, sigset_t *), sigsuspend(const sigset_t *);
-int kill(int, int);
+int kill(int, int), raise(int);
+sig_t signal(int, sig_t);
 #define sigfillset(s) (*(s) = ~(sigset_t)0, 0)
 #define SIG_DFL ((sig_t)0)
 #define SIG_IGN ((sig_t)1)

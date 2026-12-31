@@ -153,6 +153,7 @@ uint32_t mach_message(ppc_cpu *c, uint32_t msg, uint32_t rcv_size)
         default: handled = 0;
         }
         if (handled) {
+            ports_watch_check("port op", id, arg[0], arg[1]);
             /* who made or dropped a right: 3204 allocate, 3205 destroy,
              * 3206 deallocate, 3208 mod_refs, 3212 move, 3214 insert */
             if (id >= 3204 && id <= 3214)

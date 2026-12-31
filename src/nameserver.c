@@ -59,6 +59,13 @@ uint32_t nameserver_handle(void *buf, port_t original)
                i < 0 ? "new name" : "registered");
         if (id == 404) {
             if (i < 0) ret = UNKNOWN_SERVICE; else give = table[i].port;
+            static int shown;
+            uint32_t type = 0;
+            if (give && shown < 6 && ++shown) {
+                int r = mach_port_type(mach_task_self_, give, &type);
+                rc_log("watch: name server holds %x for %s, ret %x, type %x\n",
+                       (unsigned)give, name, r, type);
+            }
         } else if (i >= 0) {
             ret = SERVICE_ACTIVE;
         } else {                        /* new: the caller gets the receive side */
@@ -78,6 +85,12 @@ uint32_t nameserver_handle(void *buf, port_t original)
             if (p) { ret = SERVICE_ACTIVE; mach_port_deallocate(mach_task_self_, p); }
             else { mach_port_deallocate(mach_task_self_, table[i].port); table[i].port = 0; }
         } else if (p && insert(name, p)) ret = NO_MEMORY;
+        uint32_t type = 0;
+        if (p) {
+            int r = mach_port_type(mach_task_self_, p, &type);
+            rc_log("watch: name server received %x for %s, ret %x, type %x\n",
+                   (unsigned)p, name, r, type);
+        }
     } else if (id == 409) {                             /* subset */
         /* One flat name space: the subset is this server again. The port
          * that would end the subset's life is not watched, so drop it. */

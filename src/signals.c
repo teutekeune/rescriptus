@@ -73,9 +73,22 @@ static void set_host(uint32_t s, void (*fn)(int))
     sigaction(host_of[s], &a, NULL);
 }
 
+/* Say that we are dying, then die of the same signal. pc and lr are the guest's
+ * as of the last time it left translated code, so they are only approximate. */
+static void on_fatal(int host)
+{
+    ppc_cpu *c = threads_cpu();
+    rc_log("killed by signal %d near pc %08x (lr %08x, thread %x)\n",
+           (int)to_guest(host), c->pc, c->lr, threads_self());
+    signal(host, SIG_DFL);
+    raise(host);
+}
+
 void signals_init(ppc_cpu *c)
 {
     (void)c;
+    static const int fatal[] = { SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGTRAP, SIGABRT };
+    for (unsigned i = 0; i < sizeof fatal / sizeof *fatal; i++) signal(fatal[i], on_fatal);
     for (uint32_t s = 1; s < 32; s++) {
         struct sigaction a;
         if (catchable(s) && !sigaction(host_of[s], NULL, &a) && a.sa_handler == SIG_IGN)
@@ -170,7 +183,15 @@ int signal_syscall(ppc_cpu *c, uint32_t number, int64_t *ret, int *err)
     case 37: {                                          /* kill */
         int sig = r[4] ? signal_to_host(r[4]) : 0;
         if (r[4] && !sig) { e = EINVAL; break; }
-        if (kill((int)r[3], sig)) e = errno;
+        int target = (int)r[3];
+        if (sig) rc_log("kill(%d, %d)\n", target, (int)r[4]);
+        /* guests run as root: never let one signal the whole device */
+        if (sig && (target == -1 || target == 1)) {
+            rc_log("kill refused\n");
+            e = 1;                          /* EPERM */
+            break;
+        }
+        if (kill(target, sig)) e = errno;
         break;
     }
     case 46: {                  /* sigaction: {handler, tramp, mask, flags} */
