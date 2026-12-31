@@ -188,7 +188,10 @@ uint32_t mach_message(ppc_cpu *c, uint32_t msg, uint32_t rcv_size)
         if (which > 1) { ret = 4; break; }
         return reply_port(c, msg, rcv_size, IO_FRAMEBUFFER + which);
     }
-    case 2816: case 2818: case 2853:        /* close, notification port, unmap */
+    case 2821:              /* io_connect_set_properties: accepted, result 0 */
+        size = 40;
+        break;
+    case 2816: case 2818: case 2820: case 2853: /* close, notify port, add client, unmap */
         rc_log("IOKit call %u on %x\n", id, be32(m + 8));
         break;
     case 2819: {        /* io_connect_map_memory: port, NDR, type, at, size, options */
