@@ -2,6 +2,7 @@
 #pragma once
 #include <stddef.h>
 void *malloc(size_t); void *calloc(size_t, size_t); void free(void *);
+char *realpath(const char *, char *);
 _Noreturn void exit(int); _Noreturn void abort(void);
 char *getenv(const char *); long strtol(const char *, char **, int);
 int abs(int);

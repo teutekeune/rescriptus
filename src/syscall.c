@@ -547,6 +547,9 @@ int darwin_syscall(ppc_cpu *c)
         else err = put_stat(c, r[4], &st);
         break;
     }
+    case 220:                                           /* getattrlist */
+        err = darwin_getattrlist(c);
+        break;
     case 196:                                           /* getdirentries */
         err = do_dirents(c, r[3], r[4], r[5], &ret);
         if (!err && r[6] && guest_ok(c, r[6], 4)) put32(guest_ptr(c, r[6]), 0);

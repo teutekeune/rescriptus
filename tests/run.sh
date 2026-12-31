@@ -36,4 +36,16 @@ printf 'big-endian file test\n' > in.txt
 rm -f out.txt
 qemu-arm ../../ppcrun files.ppc in.txt out.txt; rc=$?
 [ $rc = 0 ] && cmp -s want.txt out.txt || { echo "files: failed at step $rc"; fail=$((fail+1)); }
+# getattrlist: the reply's layout, byte for byte
+$P-as -mregnames -a32 -mbig ../attrlist.s -o attrlist.o && $P-ld -N -Ttext=0x2000 attrlist.o -o attrlist.elf || exit 1
+$P-objcopy -O binary attrlist.elf attrlist.bin
+python3 ../mkmacho.py attrlist.bin attrlist.ppc thin
+python3 - <<'PY'
+import struct
+full = struct.pack(">IiIIQ8s", 32, 20, 7, 1, 21, b"in.txt")
+open("attr.want", "wb").write(full + full[:20] + bytes(4))
+PY
+printf 'big-endian file test\n' > in.txt
+qemu-arm ../../ppcrun attrlist.ppc > attr.got; rc=$?
+[ $rc = 0 ] && cmp -s attr.want attr.got || { echo "getattrlist: failed, status $rc"; fail=$((fail+1)); }
 echo "$fail failures"; [ $fail -eq 0 ]
