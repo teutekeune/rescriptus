@@ -419,7 +419,17 @@ int darwin_syscall(ppc_cpu *c)
 
     switch (number) {
     case 1:                                             /* exit */
-        if (getenv("RC_LOG")) rc_log("exit %d\n", (int)r[3]);
+        if (getenv("RC_LOG")) {
+            rc_log("exit %d\n", (int)r[3]);
+            /* who called it: follow the PowerPC back chain */
+            rc_log("exit stack: lr %08x\n", c->lr);
+            for (uint32_t sp = r[1], next, n = 0; n < 24 && guest_ok(c, sp, 12); n++) {
+                rc_log("exit stack: %08x\n", be32(guest_ptr(c, sp + 8)));
+                next = be32(guest_ptr(c, sp));
+                if (next <= sp) break;
+                sp = next;
+            }
+        }
         return (int)r[3];
     case 3: case 4: {                                   /* read, write */
         if (!guest_ok(c, r[4], r[5])) { err = D_EFAULT; break; }
