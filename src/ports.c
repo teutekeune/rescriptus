@@ -145,7 +145,11 @@ static uint32_t send_msg(ppc_cpu *c, uint32_t at, uint32_t option, uint32_t size
     }
     if (w[5] == 403 && (w[0] & COMPLEX) && size >= 40)      /* bootstrap_register */
         watch(w[7]);
+    uint32_t sent_id = w[5], sent_to = w[2], sent_reply = w[3];
     BLOCKING(ret = mach_msg(w, SEND | (option & SEND_TIMEOUT), size, 0, 0, timeout, 0));
+    if (getenv("RC_MSGS"))
+        rc_log("msg send %u to %x, reply %x, %u bytes -> %x\n", sent_id, sent_to,
+               sent_reply, size, ret);
     if (ret) {
         static int logged;                  /* the first few are enough */
         if (logged < 20 && ++logged)
@@ -187,6 +191,8 @@ static uint32_t receive_msg(ppc_cpu *c, uint32_t at, uint32_t option, uint32_t m
         return ret;
     }
     uint32_t size = w[1], complex = w[0] & COMPLEX;
+    if (getenv("RC_MSGS"))
+        rc_log("msg got %u on %x, %u bytes\n", w[5], w[3], size);
     uint32_t body = (size + 3) & ~3u, total = body;
     if (body + 8 <= max) total = body + w[body / 4 + 1];        /* trailer */
     if (total > max) total = max;
