@@ -13,4 +13,5 @@ int puts(const char *); void perror(const char *);
 int fputc(int, FILE *);
 int snprintf(char *, size_t, const char *, ...), rename(const char *, const char *);
 int fflush(FILE *);
+int remove(const char *);
 int vsnprintf(char *, size_t, const char *, __builtin_va_list);
