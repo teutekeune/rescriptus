@@ -169,6 +169,7 @@ uint32_t mach_message(ppc_cpu *c, uint32_t msg, uint32_t rcv_size)
         case 3204: ret = mach_port_allocate(self, arg[0], &name); out[0] = name;
             if (!ret) size = 40;
             break;
+        case 3202: ret = mach_port_rename(self, arg[0], arg[1]); break;
         case 3205: ret = mach_port_destroy(self, arg[0]); break;
         case 3206: ret = mach_port_deallocate(self, arg[0]); break;
         case 3208: ret = mach_port_mod_refs(self, arg[0], arg[1], arg[2]); break;
@@ -484,6 +485,16 @@ uint32_t mach_message(ppc_cpu *c, uint32_t msg, uint32_t rcv_size)
         break;
     case 2850:          /* add_interest_notification: registered, never sent */
         return reply_port(c, msg, rcv_size, IO_NOTIFICATION);
+    case 3612: {    /* thread_info: times are zero, and it is always running */
+        static const uint32_t basic[10] = { 0, 0, 0, 0, 0, 1, 1 };  /* policy, state */
+        static const uint32_t share[5] = { 63, 31, 31, 0, 0 };      /* priorities */
+        uint32_t n = arg[0] == 3 ? 10 : arg[0] == 10 ? 5 : 0;
+        if (!n || arg[1] < n) { rc_log("thread_info flavor %u\n", arg[0]); ret = 4; break; }
+        out[0] = n;
+        memcpy(out + 1, arg[0] == 3 ? basic : share, 4 * n);
+        size = 40 + 4 * n;
+        break;
+    }
     case 3808:                          /* vm_copy: source, size, destination */
         if (!arg[1]) break;
         if (!guest_ok(c, arg[0], arg[1]) || !guest_ok(c, arg[2], arg[1])) { ret = 1; break; }

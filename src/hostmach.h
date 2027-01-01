@@ -9,6 +9,7 @@ extern port_t mach_task_self_;
 port_t mach_reply_port(void);
 int mach_port_allocate(port_t, int, port_t *);
 int mach_port_destroy(port_t, port_t);
+int mach_port_rename(port_t, port_t, port_t);
 int mach_port_type(port_t task, port_t name, uint32_t *type);
 int mach_port_deallocate(port_t, port_t);
 int mach_port_mod_refs(port_t, port_t, int, int);

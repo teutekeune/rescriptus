@@ -530,6 +530,12 @@ int process_syscall(ppc_cpu *c, uint32_t number, int64_t *ret, int *err)
         if (bad) e = errno;
         break;
     }
+    case 226: {             /* delete: Carbon's unlink or rmdir (busy files go too) */
+        const char *p = guest_str(c, r[3]);
+        if (!p) { e = EFAULT; break; }
+        if (remove(host_path(p))) e = errno;
+        break;
+    }
     case 16: case 364: {                                /* chown, lchown */
         const char *p = guest_str(c, r[3]);
         if (!p) { e = EFAULT; break; }
