@@ -828,7 +828,13 @@ done:
         c->pc -= 4;
         return -1;
     }
-    if (err && getenv("RC_PATHS")) {    /* which file was it? */
+    const char *paths = getenv("RC_PATHS");   /* 1: failures, 2: successes too */
+    if (paths && !err && paths[0] == '2' &&
+        (number == 5 || number == 188 || number == 190 || number == 196)) {
+        const char *p = number == 196 ? NULL : guest_str(c, args[0]);
+        rc_log("ok: syscall %d, %s\n", (int)number, p ? p : "?");
+    }
+    if (err && paths) {                 /* which file was it? */
         switch (number) {
         case 5: case 15: case 33: case 58: case 136: case 157: case 188:
         case 190: case 196: case 220: case 226: case 279: case 280: {

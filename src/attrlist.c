@@ -251,6 +251,10 @@ int darwin_getattrlist(ppc_cpu *c)
     uint32_t needed = a.nfixed + a.nvar, fit = size < needed ? size : needed;
     put32(a.fixed, options & REPORT_FULLSIZE ? needed : fit);
     if (!guest_ok(c, buf, fit)) return D_EFAULT;
+    const char *paths = getenv("RC_PATHS");
+    if (paths && paths[0] == '2')
+        rc_log("attrs: %s: cmn %x vol %x, id %u, parent %u\n", guest, cmn, vol,
+               (unsigned)st.st_ino, (unsigned)parent_id(path, isdir));
     uint32_t head = fit < a.nfixed ? fit : a.nfixed;
     memcpy(guest_ptr(c, buf), a.fixed, head);
     memcpy(guest_ptr(c, buf + head), a.var, fit - head);    /* cut off if short */
