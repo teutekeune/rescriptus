@@ -25,3 +25,4 @@ _Noreturn void _exit(int);
 int gethostname(char *, size_t);
 int ftruncate(int, off_t);
 int usleep(unsigned int);
+int getpagesize(void);

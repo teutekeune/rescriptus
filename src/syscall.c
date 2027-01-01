@@ -247,6 +247,26 @@ static int open_flags(uint32_t f)
     return h;
 }
 
+/* Zeroes guest memory without making it resident: fresh anonymous pages are
+ * mapped over the whole host pages of the range, which also gives back the old
+ * ones. Only the low arena is one private block; elsewhere, just memset. */
+static void zero_guest(ppc_cpu *c, uint32_t addr, uint32_t len)
+{
+    uint8_t *p = guest_ptr(c, addr);
+    if ((uint64_t)addr + len <= c->mem_size) {
+        uintptr_t page = getpagesize();
+        uintptr_t lo = (uintptr_t)p, hi = lo + len;
+        uintptr_t a = (lo + page - 1) & ~(page - 1), b = hi & ~(page - 1);
+        if (a < b && mmap((void *)a, b - a, PROT_READ | PROT_WRITE,
+                          MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0) != MAP_FAILED) {
+            memset(p, 0, a - lo);
+            memset((void *)b, 0, hi - b);
+            return;
+        }
+    }
+    memset(p, 0, len);
+}
+
 /* returns 0 and the guest address, or a Darwin errno */
 static int do_mmap(ppc_cpu *c, uint32_t *out)
 {
@@ -278,7 +298,7 @@ static int do_mmap(ppc_cpu *c, uint32_t *out)
     uint8_t *dst = guest_ptr(c, first * PAGE);
     if (!(flags & D_MAP_ANON)) {
         if (fcntl(fd, F_GETFL) < 0) return D_EBADF;
-        memset(dst, 0, n * PAGE);
+        zero_guest(c, first * PAGE, n * PAGE);
         for (uint32_t done = 0; done < len;) {
             ssize_t got = pread(fd, dst + done, len - done, pos + done);
             if (got < 0) return guest_errno(errno);
@@ -286,7 +306,7 @@ static int do_mmap(ppc_cpu *c, uint32_t *out)
             done += got;
         }
     } else {
-        memset(dst, 0, n * PAGE);
+        zero_guest(c, first * PAGE, n * PAGE);
     }
     for (uint32_t p = first; p < first + n && p < PAGES; p++)
         used[p] = 1;                        /* only the low arena is tracked */
@@ -319,6 +339,8 @@ void darwin_vm_free(ppc_cpu *c, uint32_t addr, uint32_t len)
     if ((addr & (PAGE - 1)) || !len || !guest_ok(c, addr, len)) return;
     for (uint32_t p = addr / PAGE; p <= (addr + len - 1) / PAGE && p < PAGES; p++)
         used[p] = 0;
+    if ((uint64_t)addr + len <= c->mem_size)
+        zero_guest(c, addr, len);           /* hand the memory back */
     jit_flush_range(addr, len);
 }
 
