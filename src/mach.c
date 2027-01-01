@@ -489,18 +489,21 @@ uint32_t mach_message(ppc_cpu *c, uint32_t msg, uint32_t rcv_size)
     case 3803:                                      /* vm_protect: not enforced */
     case 3804:                                      /* vm_inherit: nor this */
         break;
-    case 3825: {            /* make_memory_entry_64: parent, size, offset, perm */
-        if (!guest_ok(c, msg, 68) || rcv_size < 56) { ret = 4; break; }
-        uint32_t bytes = be32(m + 52), offset = be32(m + 60), perm = be32(m + 64);
-        if (nentries == ENTRIES || be32(m + 48) || be32(m + 56)) { ret = 4; break; }
+    case 3816: case 3825: { /* make_memory_entry(_64): parent, size, offset, perm */
+        /* size and offset are 4 bytes each in the old form, 8 in the new */
+        uint32_t w = id == 3825 ? 8 : 4, end = 52 + 2 * w;
+        if (!guest_ok(c, msg, end) || rcv_size < 48 + w) { ret = 4; break; }
+        uint32_t bytes = be32(m + 44 + w), offset = be32(m + 44 + 2 * w);
+        uint32_t perm = be32(m + 48 + 2 * w);
+        if (nentries == ENTRIES || (w == 8 && (be32(m + 48) || be32(m + 56)))) { ret = 4; break; }
         entries[nentries].size = bytes;
         entries[nentries].host = 0;
         entries[nentries].addr = perm & MAP_MEM_NAMED_CREATE ? 0 : offset;
-        put32(m, 0x80001200); put32(m + 4, 56); put32(m + 8, 0);
+        put32(m, 0x80001200); put32(m + 4, 48 + w); put32(m + 8, 0);
         put32(m + 12, local); put32(m + 16, 0); put32(m + 20, id + 100);
         put32(m + 24, 1); put32(m + 28, ENTRY_PORT + nentries++); put32(m + 32, 0);
         put32(m + 36, 0x1100);
-        memset(m + 40, 0, 8); put32(m + 48, 0); put32(m + 52, bytes);
+        memset(m + 40, 0, 8); memset(m + 48, 0, w); put32(m + 44 + w, bytes);
         return 0;
     }
     case 3812: case 3826: {                         /* vm_map(_64) */

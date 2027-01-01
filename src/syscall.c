@@ -760,6 +760,7 @@ int darwin_syscall(ppc_cpu *c)
     case 240: case 241: break;                          /* list xattrs: none */
     case 234: case 235: err = 93; break;                /* get xattr: ENOATTR */
     case 26: break;           /* ptrace: Foundation calls it at start-up */
+    case 331: break;          /* __disable_threadsignal: a thread on its way out */
     case 74: case 75: break;            /* mprotect, madvise: not enforced */
     case 65: case 405: {                                /* msync */
         uint32_t f = r[5];
