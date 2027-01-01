@@ -56,6 +56,19 @@ static uint8_t used[PAGES];
 static uint32_t arena_lo, arena_hi;
 static const char *root;
 
+/* RC_VROOT: the tree is the guest's whole volume. "/" is its top folder, which
+ * has ID 2 as on HFS+, and new top-level files are made inside the tree. */
+static int vroot(void) { return root && getenv("RC_VROOT"); }
+
+uint32_t guest_ino(uint64_t ino)
+{
+    static uint64_t top;
+    struct stat st;
+    if (!vroot()) return ino;
+    if (!top && !stat(root, &st)) top = st.st_ino;
+    return ino == top ? 2 : ino;
+}
+
 void darwin_init(uint32_t mem_size, uint32_t image_end, const char *dir)
 {
     root = dir;
@@ -100,7 +113,7 @@ static const char *map_path(const char *p, int follow)
     char rest[2048], link[1024];
     struct stat st;
     /* "/" itself stays the real root, or getcwd() cannot walk up to it */
-    if (!root || p[0] != '/' || !p[1] || strlen(p) >= 1024) return p;
+    if (!root || p[0] != '/' || (!p[1] && !vroot()) || strlen(p) >= 1024) return p;
     size_t base = strlen(root), len = base;
     int links = 0;
     if (base >= 1024) return p;
@@ -126,7 +139,7 @@ static const char *map_path(const char *p, int follow)
         out[len + 1 + n] = 0;
         if (lstat(out, &st)) {
             /* missing: a new file goes in the tree if its folder is there */
-            if (last && (links || len > base)) return out;
+            if (last && (links || len > base || vroot())) return out;
             return p;
         }
         if (S_ISLNK(st.st_mode) && (!last || follow)) {
@@ -177,7 +190,7 @@ static int put_stat(ppc_cpu *c, uint32_t at, const struct stat *s)
     if (!guest_ok(c, at, 96)) return D_EFAULT;
     uint8_t *p = guest_ptr(c, at);
     memset(p, 0, 96);
-    put32(p, s->st_dev);            put32(p + 4, s->st_ino);
+    put32(p, s->st_dev);            put32(p + 4, guest_ino(s->st_ino));
     put16(p + 8, s->st_mode);       put16(p + 10, s->st_nlink);
     put32(p + 12, s->st_uid);       put32(p + 16, s->st_gid);
     put32(p + 20, s->st_rdev);      put32(p + 24, s->st_atime);
@@ -212,7 +225,7 @@ static int do_dirents(ppc_cpu *c, int fd, uint32_t buf, uint32_t len, int64_t *r
         if (used_bytes + rec > len) { dirs[fd].held = e; break; }
         uint8_t *p = guest_ptr(c, buf + used_bytes);
         memset(p, 0, rec);
-        put32(p, e->d_ino);
+        put32(p, guest_ino(e->d_ino));
         put16(p + 4, rec);
         p[6] = e->d_type;
         p[7] = n;

@@ -95,7 +95,7 @@ static uint32_t parent_id(const char *path, int isdir)
         if (n) up[n] = 0;
         else memcpy(up, ".", 2);
     }
-    return stat(up, &st) ? 0 : (uint32_t)st.st_ino;
+    return stat(up, &st) ? 0 : guest_ino(st.st_ino);
 }
 
 static uint32_t entry_count(const char *path)
@@ -202,10 +202,11 @@ int darwin_getattrlist(ppc_cpu *c)
     if (cmn & CMN_FSID) { add32(&a, st.st_dev); add32(&a, 17); }
     if (cmn & CMN_OBJTYPE) add32(&a, vol ? 0 : vnode_type(st.st_mode));
     if (cmn & CMN_OBJTAG) add32(&a, 16);                /* VT_HFS */
-    if (cmn & CMN_OBJID) add64(&a, vol ? 0 : (uint64_t)(uint32_t)st.st_ino << 32);
-    if (cmn & CMN_OBJPERMANENTID) add64(&a, vol ? 0 : (uint64_t)(uint32_t)st.st_ino << 32);
+    if (cmn & CMN_OBJID) add64(&a, vol ? 0 : (uint64_t)guest_ino(st.st_ino) << 32);
+    if (cmn & CMN_OBJPERMANENTID) add64(&a, vol ? 0 : (uint64_t)guest_ino(st.st_ino) << 32);
     if (cmn & CMN_PAROBJID)
-        add64(&a, vol ? 0 : (uint64_t)parent_id(path, isdir) << 32);
+        add64(&a, vol ? 0 : (uint64_t)(getenv("RC_VROOT") && guest_ino(st.st_ino) == 2
+                              ? 1 : parent_id(path, isdir)) << 32);
     if (cmn & CMN_SCRIPT) add32(&a, 0x7E);              /* Mac Unicode */
     if (cmn & CMN_CRTIME) add_time(&a, st.st_mtime);    /* no birth time */
     if (cmn & CMN_MODTIME) add_time(&a, st.st_mtime);

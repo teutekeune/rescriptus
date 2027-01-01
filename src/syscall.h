@@ -15,6 +15,7 @@ void rc_log(const char *fmt, ...);
 const char *host_path(const char *path);          /* last link kept */
 const char *host_path_follow(const char *path);
 const char *guest_str(const ppc_cpu *cpu, uint32_t at);
+uint32_t guest_ino(uint64_t ino);
 const char *guest_str_long(const ppc_cpu *cpu, uint32_t at);
 void put32(uint8_t *p, uint32_t v);
 int guest_errno(int host);
