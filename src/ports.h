@@ -14,6 +14,8 @@ void ports_watch_check(const char *after, uint32_t id, uint32_t a, uint32_t b);
 uint32_t ports_msg(ppc_cpu *c, uint32_t msg, uint32_t option, uint32_t send_size,
                    uint32_t rcv_size, uint32_t rcv_name, uint32_t timeout);
 void ports_before_native_exec(void);
+/* mach.c: the real port behind a memory entry name, or 0 */
+uint32_t mach_entry_port(ppc_cpu *c, uint32_t name);
 int ports_other_task(uint32_t name);
 uint32_t ports_timer_create(void);
 uint32_t ports_timer_destroy(uint32_t name);

@@ -2,6 +2,7 @@
  * There are no ports: a request is answered in place, synchronously. */
 #include <stdio.h>
 #include <string.h>
+#include <sys/mman.h>
 #include "gmem.h"
 #include "syscall.h"
 #include "ports.h"
@@ -112,6 +113,67 @@ static uint32_t reply_port(ppc_cpu *c, uint32_t msg, uint32_t rcv_size, uint32_t
     return 0;
 }
 
+/* the kernel's entry for one of ours, made on first use; a kern_return_t */
+static int back_entry(ppc_cpu *c, uint32_t i)
+{
+    uint32_t whole = (entries[i].size + 4095) & ~4095u;
+    if (!entries[i].addr && darwin_vm_allocate(c, &entries[i].addr, whole, 0))
+        return KERN_NO_SPACE;
+    if (!guest_ok(c, entries[i].addr, whole)) return 1;
+    if (entries[i].host) return 0;
+    uint64_t size = whole;
+    int ret = mach_make_memory_entry_64(mach_task_self_, &size,
+                  (uintptr_t)guest_ptr(c, entries[i].addr), 3, &entries[i].host, 0);
+    rc_log("share: entry for %u bytes at %x -> %x, %u bytes\n", whole,
+           entries[i].addr, ret, (unsigned)size);
+    if (ret || size < whole) { entries[i].host = 0; return ret ? ret : 4; }
+    return 0;
+}
+
+/* a message is about to carry "name": the real port if it is an entry, else 0 */
+uint32_t mach_entry_port(ppc_cpu *c, uint32_t name)
+{
+    uint32_t i = name - ENTRY_PORT;
+    return i < nentries && !back_entry(c, i) ? entries[i].host : 0;
+}
+
+/* Where entries from other processes are mapped, so that vm_deallocate can
+ * take the shared pages out before the addresses are used again. */
+#define RECEIVED 128
+static struct { uint32_t at, len; } received[RECEIVED];
+
+static int map_received(ppc_cpu *c, port_t object, uint64_t offset, uint32_t len,
+                        int fixed, uint32_t *at)
+{
+    unsigned k = 0;
+    while (k < RECEIVED && received[k].len) k++;
+    len = (len + 4095) & ~4095u;
+    if (!len || k == RECEIVED) return KERN_NO_SPACE;
+    if (darwin_vm_allocate(c, at, len, fixed)) return KERN_NO_SPACE;
+    /* the host pages must be in one piece */
+    for (uint32_t m = *at >> 20; m <= (*at + len - 1) >> 20; m++)
+        if (c->map[m] != c->map[*at >> 20]) return KERN_NO_SPACE;
+    uintptr_t host = (uintptr_t)guest_ptr(c, *at);
+    /* VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE; shared */
+    int ret = vm_map(mach_task_self_, &host, len, 0, 0x4000, object, offset, 0, 3, 3, 0);
+    rc_log("share: received entry %x, %u bytes at %x -> %x\n", object, len, *at, ret);
+    if (ret) { darwin_vm_free(c, *at, len); return ret; }
+    received[k].at = *at;
+    received[k].len = len;
+    return 0;
+}
+
+static void drop_received(ppc_cpu *c, uint32_t at, uint32_t len)
+{
+    for (unsigned k = 0; k < RECEIVED; k++) {
+        if (!received[k].len || received[k].at < at ||
+            received[k].at + received[k].len > at + len) continue;
+        mmap(guest_ptr(c, received[k].at), received[k].len, PROT_READ | PROT_WRITE,
+             MAP_PRIVATE | MAP_ANON | MAP_FIXED, -1, 0);
+        received[k].len = 0;
+    }
+}
+
 /* vm_map of one of our entries into another guest process: share the pages
  * behind it with that process's window. Returns a kern_return_t. */
 static int map_into(ppc_cpu *c, int pid, port_t task, uint32_t i, uint64_t offset,
@@ -122,17 +184,8 @@ static int map_into(ppc_cpu *c, int pid, port_t task, uint32_t i, uint64_t offse
     uint32_t whole = (entries[i].size + 4095) & ~4095u;
     len = (len + 4095) & ~4095u;
     if (!len || (offset & 4095) || offset > whole || len > whole - offset) return 4;
-    if (!entries[i].addr && darwin_vm_allocate(c, &entries[i].addr, whole, 0))
-        return KERN_NO_SPACE;
-    if (!guest_ok(c, entries[i].addr, whole)) return 1;
-    if (!entries[i].host) {
-        uint64_t size = whole;
-        int ret = mach_make_memory_entry_64(mach_task_self_, &size,
-                      (uintptr_t)guest_ptr(c, entries[i].addr), 3, &entries[i].host, 0);
-        rc_log("share: entry for %u bytes at %x -> %x, %u bytes\n", whole,
-               entries[i].addr, ret, (unsigned)size);
-        if (ret || size < whole) { entries[i].host = 0; return ret ? ret : 4; }
-    }
+    int made = back_entry(c, i);
+    if (made) return made;
     uint32_t base = gmem_window_of(pid), k = 0;
     if (!base) { rc_log("share: pid %d has no window\n", pid); return 4; }
     while (k < 16 && clients[k].pid != pid) k++;
@@ -428,6 +481,7 @@ uint32_t mach_message(ppc_cpu *c, uint32_t msg, uint32_t rcv_size)
         break;
     }
     case 3802:                                      /* vm_deallocate */
+        drop_received(c, arg[0], arg[1]);
         darwin_vm_free(c, arg[0], arg[1]);
         break;
     case 3803:                                      /* vm_protect: not enforced */
@@ -452,7 +506,12 @@ uint32_t mach_message(ppc_cpu *c, uint32_t msg, uint32_t rcv_size)
         if (!guest_ok(c, msg, 64)) { ret = 4; break; }
         uint32_t object = be32(m + 28), at = be32(m + 48), len = be32(m + 52);
         int fixed = !(be32(m + 60) & 1);
-        if (object) {                   /* only an entry of our own */
+        if (ports_on && object && object < 0xF0000000u) {   /* another's entry */
+            if (!guest_ok(c, msg, id == 3826 ? 72 : 68)) { ret = 4; break; }
+            uint64_t offset = be32(m + 64);
+            if (id == 3826) offset = offset << 32 | be32(m + 68);
+            if ((ret = map_received(c, object, offset, len, fixed, &at))) break;
+        } else if (object) {            /* an entry of our own */
             uint32_t i = object - ENTRY_PORT;
             if (i >= nentries || fixed || len > entries[i].size) { ret = 4; break; }
             if (!entries[i].addr &&

@@ -119,6 +119,11 @@ static uint32_t send_msg(ppc_cpu *c, uint32_t at, uint32_t option, uint32_t size
                     a = mach_task_self_;
                     if (disp == MOVE_SEND) disp = COPY_SEND;
                 }
+                uint32_t entry = mach_entry_port(c, a);     /* shared memory */
+                if (entry) {
+                    a = entry;
+                    if (disp == MOVE_SEND) disp = COPY_SEND;
+                }
                 d[0] = a; d[1] = 0; d[2] = disp << 16;
                 continue;
             }
