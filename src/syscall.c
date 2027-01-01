@@ -828,6 +828,19 @@ done:
         c->pc -= 4;
         return -1;
     }
+    if (err && getenv("RC_PATHS")) {    /* which file was it? */
+        switch (number) {
+        case 5: case 15: case 33: case 58: case 136: case 157: case 188:
+        case 190: case 196: case 220: case 226: case 279: case 280: {
+            const char *p = number == 196 ? NULL : guest_str(c, args[0]);
+            rc_log("failed: syscall %d, error %d, %s\n", (int)number, err, p ? p : "?");
+            break;
+        }
+        case 189: case 222: case 225:
+            rc_log("failed: syscall %d, error %d\n", (int)number, err);
+            break;
+        }
+    }
     if (err) {
         r[3] = err;                                     /* no skip */
     } else {
