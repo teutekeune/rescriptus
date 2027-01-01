@@ -12,6 +12,7 @@ int darwin_vm_allocate(ppc_cpu *cpu, uint32_t *addr, uint32_t len, int fixed);
 void darwin_vm_free(ppc_cpu *cpu, uint32_t addr, uint32_t len);
 /* shared with process.c */
 void rc_log(const char *fmt, ...);
+void rc_backtrace(ppc_cpu *c, const char *what);
 const char *host_path(const char *path);          /* last link kept */
 const char *host_path_follow(const char *path);
 const char *guest_str(const ppc_cpu *cpu, uint32_t at);

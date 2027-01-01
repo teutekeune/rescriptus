@@ -155,6 +155,7 @@ static uint32_t send_msg(ppc_cpu *c, uint32_t at, uint32_t option, uint32_t size
         if (logged < 20 && ++logged)
         {
             rc_log("mach send of message %u to %x failed: %x\n", w[5], w[2], ret);
+            rc_backtrace(c, "send stack");
             log_port("destination", w[2], w[0] & 0xFF);
             if (w[3]) log_port("reply", w[3], w[0] >> 8 & 0xFF);
             for (uint32_t i = 0; i < ndesc; i++) {

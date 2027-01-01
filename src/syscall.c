@@ -370,6 +370,45 @@ void rc_log(const char *fmt, ...)
     if (path) close(fd);
 }
 
+/* "what: address image+offset". The image is the nearest Mach-O header below
+ * the address; its LC_ID_DYLIB names it (the program and dyld have none). */
+static void log_frame(ppc_cpu *c, const char *what, uint32_t at)
+{
+    for (uint32_t base = at & ~0xFFFu; base; base -= 0x1000) {
+        if (!guest_ok(c, base, 28)) break;
+        if (be32(guest_ptr(c, base)) != 0xfeedface) continue;
+        const char *name = "(no dylib id)";
+        uint32_t cmd = base + 28, n = be32(guest_ptr(c, base + 16));
+        for (uint32_t i = 0; i < n && guest_ok(c, cmd, 12); i++) {
+            uint32_t size = be32(guest_ptr(c, cmd + 4));
+            if (size < 8 || !guest_ok(c, cmd, size)) break;
+            if (be32(guest_ptr(c, cmd)) == 0xd) {           /* LC_ID_DYLIB */
+                uint32_t off = be32(guest_ptr(c, cmd + 8));
+                if (off < size && memchr(guest_ptr(c, cmd + off), 0, size - off))
+                    name = (const char *)guest_ptr(c, cmd + off);
+                break;
+            }
+            cmd += size;
+        }
+        rc_log("%s: %08x %s+0x%x\n", what, at, name, at - base);
+        return;
+    }
+    rc_log("%s: %08x\n", what, at);
+}
+
+/* who got here: follow the PowerPC back chain */
+void rc_backtrace(ppc_cpu *c, const char *what)
+{
+    log_frame(c, what, c->lr);
+    for (uint32_t sp = c->gpr[1], next, n = 0; n < 24 && guest_ok(c, sp, 12); n++) {
+        uint32_t at = be32(guest_ptr(c, sp + 8));
+        if (at) log_frame(c, what, at);
+        next = be32(guest_ptr(c, sp));
+        if (next <= sp) break;
+        sp = next;
+    }
+}
+
 /* The host may use the same names (iOS has its own notifyd), so the guest's
  * shared memory gets names of its own: a hash, to stay within Darwin's limit. */
 static void shm_name(const char *guest, char out[16])
@@ -572,14 +611,7 @@ int darwin_syscall(ppc_cpu *c)
     case 1:                                             /* exit */
         if (getenv("RC_LOG")) {
             rc_log("exit %d\n", (int)r[3]);
-            /* who called it: follow the PowerPC back chain */
-            rc_log("exit stack: lr %08x\n", c->lr);
-            for (uint32_t sp = r[1], next, n = 0; n < 24 && guest_ok(c, sp, 12); n++) {
-                rc_log("exit stack: %08x\n", be32(guest_ptr(c, sp + 8)));
-                next = be32(guest_ptr(c, sp));
-                if (next <= sp) break;
-                sp = next;
-            }
+            rc_backtrace(c, "exit stack");
         }
         return (int)r[3];
     case 3: case 4: {                                   /* read, write */
