@@ -332,6 +332,15 @@ void rc_log(const char *fmt, ...)
     va_start(ap, fmt);
     vsnprintf(line + n, sizeof line - n, fmt, ap);
     va_end(ap);
+    if (getenv("RC_TIME")) {        /* at the end: "[pid] " stays first */
+        struct timeval tv;
+        gettimeofday(&tv, NULL);
+        size_t len = strlen(line);
+        if (len && line[len - 1] == '\n') len--;
+        if (len > sizeof line - 16) len = sizeof line - 16;
+        snprintf(line + len, sizeof line - len, " @%ld.%03d\n",
+                 (long)(tv.tv_sec % 100000), (int)(tv.tv_usec / 1000));
+    }
     const char *path = getenv("RC_LOG");
     int fd = path ? open(path, O_WRONLY | O_CREAT | O_APPEND, 0644) : 2;
     if (fd < 0) return;
