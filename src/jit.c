@@ -19,6 +19,7 @@ static uint8_t *cache, *top, *end;
 static unsigned generation;         /* bumped by every flush */
 static int (*enter)(ppc_cpu *, uint8_t *mem, void *code);
 struct jit_jump jit_jumps[JUMP_SLOTS];
+void (*jit_block_hook)(const ppc_cpu *, uint32_t);
 
 /* one bit per 4 KiB guest page that has translated code */
 static uint8_t has_code[1u << 17];
@@ -74,6 +75,7 @@ static uint32_t *lookup(const ppc_cpu *cpu, uint32_t pc)
     unsigned h = (pc >> 2) & (SLOTS - 1);
     if (map[h].code && map[h].pc == pc) return map[h].code;
     if (end - top < BLOCK_ROOM) jit_flush();
+    if (jit_block_hook) jit_block_hook(cpu, pc);
     uint32_t *start = (uint32_t *)top;
     uint32_t *stop = jit_translate(start, cpu, pc);
     top = (uint8_t *)stop;

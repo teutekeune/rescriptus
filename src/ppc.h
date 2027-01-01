@@ -9,6 +9,8 @@ enum { EXIT_NEXT, EXIT_SYSCALL, EXIT_ILLEGAL, EXIT_ICBI, EXIT_INTERRUPT, EXIT_TR
 
 int      jit_init(size_t cache_bytes);
 void     jit_flush(void);
+/* if set, called before each block is translated; cpu is as it arrives there */
+extern void (*jit_block_hook)(const ppc_cpu *cpu, uint32_t pc);
 void     fallback_unreserve(ppc_cpu *cpu);    /* drop any lwarx reservation */
 void     jit_flush_range(uint32_t addr, uint32_t len);
 /* Runs until a syscall, an unsupported instruction or an interrupt request. */

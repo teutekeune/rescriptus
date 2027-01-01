@@ -13,6 +13,16 @@
 #define MEM_SIZE (128u << 20)
 #define LOAD_AT  0x100000u
 
+static uint32_t trace_lo, trace_hi;
+
+/* RC_BLOCKS=lo-hi (hex, hi excluded): log the blocks translated in that range,
+ * with r3, which after a call holds the result. */
+static void log_block(const ppc_cpu *cpu, uint32_t pc)
+{
+    if (pc >= trace_lo && pc < trace_hi)
+        rc_log("block %08x r3 %08x\n", (unsigned)pc, (unsigned)cpu->gpr[3]);
+}
+
 int main(int argc, char **argv)
 {
     ppc_cpu cpu = {0};
@@ -29,6 +39,13 @@ int main(int argc, char **argv)
     cpu.mem = calloc(1, MEM_SIZE);
     cpu.mem_size = MEM_SIZE;
     if (!cpu.mem || jit_init(4u << 20)) { perror("init"); return 2; }
+    const char *range = getenv("RC_BLOCKS");
+    if (range) {
+        char *dash;
+        trace_lo = strtol(range, &dash, 16);
+        if (*dash == '-') trace_hi = strtol(dash + 1, NULL, 16);
+        jit_block_hook = log_block;
+    }
     static uint8_t file[16u << 20];
     size_t len = fread(file, 1, sizeof file, f);
     int complete = feof(f);
