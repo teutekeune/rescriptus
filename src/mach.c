@@ -224,13 +224,21 @@ uint32_t mach_message(ppc_cpu *c, uint32_t msg, uint32_t rcv_size)
             break;
         case 3202: ret = mach_port_rename(self, arg[0], arg[1]); break;
         case 3205: ret = mach_port_destroy(self, arg[0]); break;
-        case 3206: ret = mach_port_deallocate(self, arg[0]); break;
+        case 3206:                                  /* thread names are ours */
+            ret = (arg[0] & 0xFFFFFF00u) == THREAD_NAME
+                ? 0 : mach_port_deallocate(self, arg[0]);
+            break;
         case 3208: ret = mach_port_mod_refs(self, arg[0], arg[1], arg[2]); break;
         case 3212: ret = mach_port_move_member(self, arg[0], arg[1]); break;
         case 3226: ret = mach_port_insert_member(self, arg[0], arg[1]); break;
         case 3227: ret = mach_port_extract_member(self, arg[0], arg[1]); break;
         case 3201:                                  /* mach_port_type */
-            ret = mach_port_type(self, arg[0], &out[0]);
+            if ((arg[0] & 0xFFFFFF00u) != THREAD_NAME)
+                ret = mach_port_type(self, arg[0], &out[0]);
+            else if (threads_alive(arg[0]))
+                out[0] = 0x10000;                   /* a send right */
+            else
+                ret = 15;                           /* KERN_INVALID_NAME */
             if (!ret) size = 40;
             break;
         case 3207:                                  /* mach_port_get_refs */

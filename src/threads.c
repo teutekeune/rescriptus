@@ -188,6 +188,8 @@ static gthread *find(uint32_t name)
     return i < THREADS && threads[i].used ? &threads[i] : NULL;
 }
 
+int threads_alive(uint32_t name) { return find(name) != NULL; }
+
 int threads_resume(uint32_t name)
 {
     gthread *t = find(name);

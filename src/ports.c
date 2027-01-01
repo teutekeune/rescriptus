@@ -145,6 +145,11 @@ static uint32_t send_msg(ppc_cpu *c, uint32_t at, uint32_t option, uint32_t size
     }
     if (w[5] == 403 && (w[0] & COMPLEX) && size >= 40)      /* bootstrap_register */
         watch(w[7]);
+    if (w[5] == MSG_THREAD_DEAD && (w[3] & 0xFFFFFF00u) == THREAD_NAME) {
+        w[5] = MSG_DEAD_TAG | (w[3] & 0xFF);
+        w[3] = 0;
+        w[0] &= ~0xFF00u;                       /* no reply right */
+    }
     uint32_t sent_id = w[5], sent_to = w[2], sent_reply = w[3];
     BLOCKING(ret = mach_msg(w, SEND | (option & SEND_TIMEOUT), size, 0, 0, timeout, 0));
     if (getenv("RC_MSGS"))
@@ -228,6 +233,10 @@ static uint32_t receive_msg(ppc_cpu *c, uint32_t at, uint32_t option, uint32_t m
     }
     w[0] &= COMPLEX | 0xFFFF;
     w[4] = 0;                                           /* no voucher */
+    if ((w[5] & 0xFFFF0000u) == MSG_DEAD_TAG) {
+        w[2] = THREAD_NAME | (w[5] & 0xFF);
+        w[5] = MSG_THREAD_DEAD;
+    }
     for (int i = 0; i < 6; i++) w[i] = swap(w[i]);
     for (uint32_t i = body / 4; i < total / 4; i++) w[i] = swap(w[i]);
     memcpy(guest_ptr(c, at), w, total);
