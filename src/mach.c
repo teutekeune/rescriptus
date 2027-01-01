@@ -346,7 +346,9 @@ uint32_t mach_message(ppc_cpu *c, uint32_t msg, uint32_t rcv_size)
         /* the screen: kIOFBVRAMMemory (110), or the system aperture (0) */
         int screen = be32(m + 8) == IO_CONNECT && (type == 110 || type == 0);
         uint32_t len = screen ? FB_BYTES : IO_SHMEM;
-        if (darwin_vm_allocate(c, &at, len, 0)) { ret = KERN_NO_SPACE; break; }
+        /* there is one framebuffer: mapping it again gives the same memory */
+        if (screen && screen_at) at = screen_at;
+        else if (darwin_vm_allocate(c, &at, len, 0)) { ret = KERN_NO_SPACE; break; }
         rc_log("IOKit map memory type %u on %x: %u bytes at %x\n", type, be32(m + 8),
                len, at);
         if (screen) {
