@@ -26,6 +26,10 @@ static unsigned next_iterator;
 
 #define IO_CONNECT 0xF3000200u      /* + which object was opened */
 #define IO_ROOT 0xF3000300u
+#define IO_NOTIFICATION 0xF3000400u
+#define IO_UNSUPPORTED 0xE00002C7u
+#define PSET_NAME 0xF5000000u       /* the default processor set */
+#define PSET_CONTROL 0xF5000001u
 #define IO_NOT_FOUND 0xE00002F0u
 #define IO_SHMEM (64u << 10)        /* what most map_memory requests get */
 
@@ -462,6 +466,32 @@ uint32_t mach_message(ppc_cpu *c, uint32_t msg, uint32_t rcv_size)
         out[0] = at; size = 40;
         break;
     }
+    case 213:                                       /* processor_set_default */
+        return reply_port(c, msg, rcv_size, PSET_NAME);
+    case 420:                                       /* host_processor_set_priv */
+        return reply_port(c, msg, rcv_size, PSET_CONTROL);
+    case 3420: case 3617: case 3624:    /* scheduling policy: accepted, ignored */
+        break;
+    case 2806: case 2813: case 2814: {  /* registry iterators: nothing there */
+        unsigned i = next_iterator++ % IO_ITERATORS;
+        iterators[i].object = 0;
+        iterators[i].left = 0;
+        return reply_port(c, msg, rcv_size, IO_ITERATOR + i);
+    }
+    case 2811: case 2826:       /* all properties, path: not provided */
+        ret = IO_UNSUPPORTED;
+        break;
+    case 2850:          /* add_interest_notification: registered, never sent */
+        return reply_port(c, msg, rcv_size, IO_NOTIFICATION);
+    case 3808:                          /* vm_copy: source, size, destination */
+        if (!arg[1]) break;
+        if (!guest_ok(c, arg[0], arg[1]) || !guest_ok(c, arg[2], arg[1])) { ret = 1; break; }
+        memmove(guest_ptr(c, arg[2]), guest_ptr(c, arg[0]), arg[1]);
+        break;
+    case 3830:      /* vm_purgable_control: nothing is ever purged */
+        out[0] = 0;                                 /* VM_PURGABLE_NONVOLATILE */
+        size = 40;
+        break;
     default:
         rc_log("unimplemented mach message %u to %x\n", id, be32(m + 8));
         ret = (uint32_t)MIG_BAD_ID;
