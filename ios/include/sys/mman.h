@@ -13,3 +13,7 @@ int shm_open(const char *, int, ...), shm_unlink(const char *);
 #define MAP_JIT     0x0800
 #define MAP_ANON    0x1000
 #define MAP_FAILED  ((void *)-1)
+int msync(void *, size_t, int);
+#define MS_ASYNC      0x0001
+#define MS_INVALIDATE 0x0002
+#define MS_SYNC       0x0010

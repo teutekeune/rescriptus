@@ -761,6 +761,19 @@ int darwin_syscall(ppc_cpu *c)
     case 234: case 235: err = 93; break;                /* get xattr: ENOATTR */
     case 26: break;           /* ptrace: Foundation calls it at start-up */
     case 74: case 75: break;            /* mprotect, madvise: not enforced */
+    case 65: case 405: {                                /* msync */
+        uint32_t f = r[5];
+        if ((r[3] & (PAGE - 1)) || (f & ~0x13u) || (f & 0x11) == 0x11) { err = D_EINVAL; break; }
+        if (!guest_ok(c, r[3], r[4])) { err = D_ENOMEM; break; }
+        /* Shared file mappings are real host ones (gmem_share), so the host
+         * does the work. Its pages may be larger than the guest's. */
+        uintptr_t p = (uintptr_t)guest_ptr(c, r[3]);
+        uintptr_t lo = p & ~(uintptr_t)(getpagesize() - 1);
+        int h = (f & 0x01 ? MS_ASYNC : 0) | (f & 0x02 ? MS_INVALIDATE : 0)
+              | (f & 0x10 ? MS_SYNC : 0);
+        if (msync((void *)lo, p - lo + r[4], h)) err = guest_errno(errno);
+        break;
+    }
     case 296: case 299: case 300:       /* no shared region: dyld maps itself */
         err = 45;
         break;
