@@ -328,13 +328,14 @@ uint32_t mach_message(ppc_cpu *c, uint32_t msg, uint32_t rcv_size)
         iterators[i].left = !!iterators[i].object;
         return reply_port(c, msg, rcv_size, IO_ITERATOR + i);
     }
-    case 200: {                             /* host_info: basic, priority */
+    case 200: {                     /* host_info: basic, scheduler, priority */
         static const uint32_t basic[12] =
             { 1, 1, 512u << 20, 18, 10, 0, 1, 1, 1, 1, 0, 512u << 20 };
         static const uint32_t prio[8] = { 80, 80, 64, 31, 0, 0, 0, 79 };
-        const uint32_t *info = arg[0] == 5 ? prio : basic;
-        uint32_t max = arg[0] == 5 ? 8 : 12, n = arg[1] > max ? max : arg[1];
-        if (arg[0] != 1 && arg[0] != 5) { ret = 4; break; }
+        static const uint32_t sched[2] = { 10, 10 };    /* timeout, quantum: ms */
+        const uint32_t *info = arg[0] == 5 ? prio : arg[0] == 3 ? sched : basic;
+        uint32_t max = arg[0] == 5 ? 8 : arg[0] == 3 ? 2 : 12, n = arg[1] > max ? max : arg[1];
+        if (arg[0] != 1 && arg[0] != 3 && arg[0] != 5) { ret = 4; break; }
         uint32_t total = 40 + 4 * n;
         if (rcv_size < total || !guest_ok(c, msg, total)) return 0x10004004;
         put32(m, 0x1200); put32(m + 4, total); put32(m + 8, 0);
