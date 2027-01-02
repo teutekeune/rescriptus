@@ -358,20 +358,54 @@ uint32_t mach_message(ppc_cpu *c, uint32_t msg, uint32_t rcv_size)
         break;
     case 2819: {        /* io_connect_map_memory: port, NDR, type, at, size, options */
         if (!guest_ok(c, msg, 64)) { ret = 4; break; }
-        uint32_t at = 0, type = be32(m + 48);
-        /* the screen: kIOFBVRAMMemory (110), or the system aperture (0) */
-        int screen = be32(m + 8) == IO_CONNECT && (type == 110 || type == 0);
+        uint32_t connection = be32(m + 8);
+        uint32_t type = be32(m + 48);
+        uint32_t requested_at = be32(m + 52);
+        uint32_t requested_size = be32(m + 56);
+        uint32_t options = be32(m + 60);
+        uint32_t at = 0;
+
+        /* kIOMapAnywhere is bit 0. Without it, atAddress is an input as well
+         * as an output: WindowServer may have reserved this range already. */
+        const uint32_t IO_MAP_ANYWHERE = 1u;
+        int screen = connection == IO_CONNECT && (type == 110 || type == 0);
         uint32_t len = screen ? FB_BYTES : IO_SHMEM;
-        /* there is one framebuffer: mapping it again gives the same memory */
-        if (screen && screen_at) at = screen_at;
-        else if (darwin_vm_allocate(c, &at, len, 0)) { ret = KERN_NO_SPACE; break; }
-        rc_log("IOKit map memory type %u on %x: %u bytes at %x\n", type, be32(m + 8),
-               len, at);
+
+        rc_log("IOKit map request on %x: type %u, at %x, size %u, options %x\n",
+               connection, type, requested_at, requested_size, options);
+
+        if (screen && screen_at) {
+            /* Repeated requests for this synthetic framebuffer return the
+             * same guest mapping, rather than allocating a second buffer. */
+            at = screen_at;
+            if (!(options & IO_MAP_ANYWHERE) && requested_at && requested_at != at)
+                rc_log("IOKit framebuffer: caller requested %x, existing map is %x\n",
+                       requested_at, at);
+        } else if (screen && requested_at && !(options & IO_MAP_ANYWHERE)) {
+            /* Keep the caller's pre-reserved address. Allocating a different
+             * anonymous region here makes WindowServer draw somewhere other
+             * than the buffer the display path expects. */
+            at = requested_at;
+            if ((at & 4095u) || !guest_ok(c, at, len)) {
+                rc_log("IOKit framebuffer: invalid requested mapping %x (%u bytes)\n",
+                       at, len);
+                ret = 1;                 /* KERN_INVALID_ADDRESS */
+                break;
+            }
+        } else if (darwin_vm_allocate(c, &at, len, 0)) {
+            ret = KERN_NO_SPACE;
+            break;
+        }
+
+        rc_log("IOKit map memory type %u on %x: %u bytes at %x\n",
+               type, connection, len, at);
         if (screen) {
             screen_at = at;
             screen_show(guest_ptr(c, at), FB_WIDTH, FB_HEIGHT);
         }
-        out[0] = at; out[1] = len; size = 44;
+        out[0] = at;
+        out[1] = len;
+        size = 44;
         break;
     }
     case 2822: case 2823: case 2824: case 2825:

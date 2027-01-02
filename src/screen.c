@@ -227,6 +227,8 @@ static void *present(void *arg)
         }
 
         int lit = 0;
+        uint32_t first_pixel = 0;
+        uint32_t first_index = 0xFFFFFFFFu;
 
         for (int y = 0; y < s.h; y++) {
             uint32_t *row = (uint32_t *)(out + y * stride);
@@ -235,8 +237,13 @@ static void *present(void *arg)
                 uint32_t pixel = __builtin_bswap32(
                     g[y * s.w + x]);
 
-                if (pixel & 0x00FFFFFF)
+                if (pixel & 0x00FFFFFF) {
                     lit++;
+                    if (first_index == 0xFFFFFFFFu) {
+                        first_index = (uint32_t)(y * s.w + x);
+                        first_pixel = g[y * s.w + x];
+                    }
+                }
 
                 /* Big-endian xRGB -> BGRA in little-endian memory. */
                 row[x] = pixel | 0xFF000000u;
@@ -278,8 +285,12 @@ static void *present(void *arg)
 
         error_reported = 0;
 
-        rc_log("screen: frame presented, %d/%d pixels not black\n",
-               lit, s.w * s.h);
+        if (first_index == 0xFFFFFFFFu)
+            rc_log("screen: frame presented, 0/%d pixels not black; guest=%p\n",
+                   s.w * s.h, s.guest);
+        else
+            rc_log("screen: frame presented, %d/%d pixels not black; first=%u raw=%08x guest=%p\n",
+                   lit, s.w * s.h, first_index, first_pixel, s.guest);
     }
 
     return NULL;
@@ -298,6 +309,7 @@ void screen_show(const uint8_t *guest, int width, int height)
     }
 
     s.guest = guest;
+    rc_log("screen: guest framebuffer pointer %p, %dx%d\n", guest, width, height);
     s.w = width;
     s.h = height;
 
