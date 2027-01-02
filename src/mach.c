@@ -224,8 +224,11 @@ uint32_t mach_message(ppc_cpu *c, uint32_t msg, uint32_t rcv_size)
             break;
         case 3202: ret = mach_port_rename(self, arg[0], arg[1]); break;
         case 3205: ret = mach_port_destroy(self, arg[0]); break;
-        case 3206:                                  /* thread names are ours */
-            ret = (arg[0] & 0xFFFFFF00u) == THREAD_NAME
+        case 3206:                                  /* synthetic names are ours */
+            /* Fake IOKit objects are guest-side names, not host Mach ports.
+             * Passing them to the host kernel returns KERN_INVALID_NAME. */
+            ret = ((arg[0] & 0xFFFFFF00u) == THREAD_NAME ||
+                   (arg[0] & 0xFFFF0000u) == 0xF3000000u)
                 ? 0 : mach_port_deallocate(self, arg[0]);
             break;
         case 3208: ret = mach_port_mod_refs(self, arg[0], arg[1], arg[2]); break;
@@ -334,11 +337,15 @@ uint32_t mach_message(ppc_cpu *c, uint32_t msg, uint32_t rcv_size)
     }
     case 2815: {                            /* io_service_open */
         uint32_t object = be32(m + 8);
-        rc_log("IOKit open %x, type %u\n", object, guest_ok(c, msg + 48, 4) ? be32(m + 48) : 0);
-        return reply_port(c, msg, rcv_size, IO_CONNECT + (object & 0xFF));
+        uint32_t type = guest_ok(c, msg + 48, 4) ? be32(m + 48) : 0;
+        uint32_t connection = IO_CONNECT + (object & 0xFF);
+        rc_log("IOKit open %x, type %u -> connection %x\n", object, type, connection);
+        return reply_port(c, msg, rcv_size, connection);
     }
     case 2817: {                            /* io_connect_get_service */
-        uint32_t which = be32(m + 8) - IO_CONNECT;
+        uint32_t connection = be32(m + 8);
+        uint32_t which = connection - IO_CONNECT;
+        rc_log("IOKit get_service on %x (index %u)\n", connection, which);
         if (which > 1) { ret = 4; break; }
         return reply_port(c, msg, rcv_size, IO_FRAMEBUFFER + which);
     }
@@ -372,10 +379,35 @@ uint32_t mach_message(ppc_cpu *c, uint32_t msg, uint32_t rcv_size)
         return reply_port(c, msg, rcv_size, IO_ROOT);
     case 2805: case 2809: case 2812: {      /* a property or path by name */
         uint32_t n = guest_ok(c, msg + 36, 4) ? be32(m + 36) : 0;
+        if (id == 2809) {                   /* io_registry_entry_from_path */
+            if (!n || n > 512 || !guest_ok(c, msg + 40, n)) {
+                ret = 4;
+                break;
+            }
+
+            char path[513];
+            memcpy(path, m + 40, n);
+            path[n] = 0;
+
+            /* Return the same synthetic service object used by matching
+             * IOHIDSystem. Returning a successful port descriptor containing
+             * name 0 makes the caller send later IOKit RPCs to port 0. */
+            uint32_t object = 0;
+            if (!strcmp(path, "IOService:/IOResources/IOHIDSystem"))
+                object = IO_HIDSYSTEM;
+
+            if (object) {
+                rc_log("IOKit path on %x: %s -> %x\n", be32(m + 8), path, object);
+                return reply_port(c, msg, rcv_size, object);
+            }
+
+            rc_log("IOKit path on %x: %s -> not found\n", be32(m + 8), path);
+            ret = IO_NOT_FOUND;
+            break;
+        }
         if (n && n <= 512 && guest_ok(c, msg + 40, n))
-            rc_log("IOKit %s on %x: %.*s\n", id == 2809 ? "path" : "property",
-                   be32(m + 8), (int)n, (char *)m + 40);
-        if (id == 2809) return reply_port(c, msg, rcv_size, 0);
+            rc_log("IOKit property on %x: %.*s\n", be32(m + 8), (int)n,
+                   (char *)m + 40);
         ret = IO_NOT_FOUND;
         break;
     }
