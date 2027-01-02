@@ -16,5 +16,7 @@ int gmem_share(ppc_cpu *cpu, int fd, off_t pos, uint32_t len, int prot, uint32_t
 #define WINDOW_BASE 0x78000000u
 #define WINDOW_SIZE (32u << 20)
 void gmem_publish(void);                    /* again after fork: a new pid */
-uint32_t gmem_window_of(int pid);           /* its host address, or 0 */
+/* Takes len bytes of that process's window, for every process that maps into
+ * it. 0 and the host address and offset, or -1: no window, -2: it is full. */
+int gmem_window_claim(int pid, uint32_t len, uint32_t *host, uint32_t *offset);
 #endif

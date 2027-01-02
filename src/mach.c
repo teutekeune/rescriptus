@@ -180,29 +180,21 @@ static void drop_received(ppc_cpu *c, uint32_t at, uint32_t len)
 static int map_into(ppc_cpu *c, int pid, port_t task, uint32_t i, uint64_t offset,
                     uint32_t len, uint32_t *at)
 {
-    static struct { int pid; uint32_t used; } clients[16];
-    static unsigned next_client;
     uint32_t whole = (entries[i].size + 4095) & ~4095u;
     len = (len + 4095) & ~4095u;
     if (!len || (offset & 4095) || offset > whole || len > whole - offset) return 4;
     int made = back_entry(c, i);
     if (made) return made;
-    uint32_t base = gmem_window_of(pid), k = 0;
-    if (!base) { rc_log("share: pid %d has no window\n", pid); return 4; }
-    while (k < 16 && clients[k].pid != pid) k++;
-    if (k == 16) {
-        k = next_client++ % 16;
-        clients[k].pid = pid;
-        clients[k].used = 0;
-    }
-    if (len > WINDOW_SIZE - clients[k].used) return KERN_NO_SPACE;
-    uintptr_t host = base + clients[k].used;
+    uint32_t base = 0, offset_in = 0;
+    int claimed = gmem_window_claim(pid, len, &base, &offset_in);
+    if (claimed == -2) return KERN_NO_SPACE;
+    if (claimed) { rc_log("share: pid %d has no window\n", pid); return 4; }
+    uintptr_t host = base + offset_in;
     /* VM_FLAGS_FIXED | VM_FLAGS_OVERWRITE, over the reservation; shared */
     int ret = vm_map(task, &host, len, 0, 0x4000, entries[i].host, offset, 0, 3, 3, 0);
     rc_log("share: map %u bytes into pid %d at %x -> %x\n", len, pid, (unsigned)host, ret);
     if (ret) return ret;
-    *at = WINDOW_BASE + clients[k].used;
-    clients[k].used += len;
+    *at = WINDOW_BASE + offset_in;
     return 0;
 }
 

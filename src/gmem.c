@@ -2,8 +2,15 @@
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#ifdef __APPLE__
+int flock(int, int);
+#define LOCK_EX 2
+#else
+#include <sys/file.h>
+#endif
 #include <unistd.h>
 #include "gmem.h"
 #include "syscall.h"
@@ -13,30 +20,57 @@ static uint32_t table[4096];
 static uint8_t present[4096];
 static uint32_t window;                     /* host address of the window */
 
+/* /tmp/rc-window.<pid>: where that process's window is on the host, and how
+ * much of it is taken. The count lives here, not in the processes that map into
+ * the window: two of them counting for themselves both start at 0, and the
+ * second one's VM_FLAGS_OVERWRITE replaces what the first one shared. */
+struct published { uint32_t host, used; };
+
 void gmem_publish(void)
 {
+    static char last[64];       /* a forked child still has its parent's */
+    struct published p = { window, 0 }, old;
     char path[64];
     if (!window) return;
+    /* fork keeps the shared mappings, so their space is still taken */
+    int fd = last[0] ? open(last, O_RDONLY) : -1;
+    if (fd >= 0) {
+        if (read(fd, &old, sizeof old) == sizeof old) p.used = old.used;
+        close(fd);
+    }
     snprintf(path, sizeof path, "/tmp/rc-window.%d", (int)getpid());
     unlink(path);
-    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0644);
+    fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0600);
     if (fd < 0) { rc_log("share: cannot create %s, errno %d\n", path, errno); return; }
-    /* the reader may be another user: WindowServer gives up root */
-    fchmod(fd, 0644);
-    if (write(fd, &window, sizeof window) != sizeof window) unlink(path);
+    /* the other side may be another user (WindowServer gives up root), and it
+     * has to update the count */
+    fchmod(fd, 0666);
+    if (write(fd, &p, sizeof p) != sizeof p) unlink(path);
+    else memcpy(last, path, sizeof last);
     close(fd);
 }
 
-uint32_t gmem_window_of(int pid)
+int gmem_window_claim(int pid, uint32_t len, uint32_t *host, uint32_t *offset)
 {
+    struct published p;
     char path[64];
-    uint32_t at = 0;
+    int ret = -1;
     snprintf(path, sizeof path, "/tmp/rc-window.%d", pid);
-    int fd = open(path, O_RDONLY);
-    if (fd < 0) { rc_log("share: cannot open %s, errno %d\n", path, errno); return 0; }
-    if (read(fd, &at, sizeof at) != sizeof at) at = 0;
+    int fd = open(path, O_RDWR);
+    if (fd < 0) { rc_log("share: cannot open %s, errno %d\n", path, errno); return -1; }
+    /* the lock goes with the close */
+    if (!flock(fd, LOCK_EX) && pread(fd, &p, sizeof p, 0) == sizeof p && p.host) {
+        if (p.used > WINDOW_SIZE || len > WINDOW_SIZE - p.used) {
+            ret = -2;
+        } else {
+            *host = p.host;
+            *offset = p.used;
+            p.used += len;
+            if (pwrite(fd, &p, sizeof p, 0) == sizeof p) ret = 0;
+        }
+    }
     close(fd);
-    return at;
+    return ret;
 }
 
 int gmem_init(ppc_cpu *c, uint8_t *low, uint32_t low_size)

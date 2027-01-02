@@ -10,7 +10,8 @@ ppcrun: $(SRC) $(HDR)
 	$(CC) $(CFLAGS) -static -pthread -o $@ $(SRC) -lm
 
 # needs powerpc binutils and qemu-user
-test: ppcrun tests/interrupt tests/trap
+test: ppcrun tests/interrupt tests/trap tests/window
+	qemu-arm tests/window
 	qemu-arm tests/interrupt
 	qemu-arm tests/trap
 	sh tests/run.sh
@@ -21,6 +22,9 @@ tests/interrupt: tests/interrupt.c $(CORE) $(HDR)
 tests/trap: tests/trap.c $(CORE) $(HDR)
 	$(CC) $(CFLAGS) -Isrc -static -pthread -o $@ tests/trap.c $(CORE) -lm
 
+tests/window: tests/window.c src/gmem.c src/gmem.h
+	$(CC) $(CFLAGS) -Isrc -static -o $@ tests/window.c src/gmem.c
+
 ppcbench: bench/bench.c bench/kernels.h $(CORE) $(HDR)
 	$(CC) $(CFLAGS) -Isrc -static -pthread -o $@ bench/bench.c $(CORE) -lm
 
@@ -30,7 +34,7 @@ ios:
 	sh ios/check.sh && sh ios/build.sh
 
 clean:
-	rm -rf ppcrun ppcrun-mock ppcbench tests/out tests/interrupt tests/trap
+	rm -rf ppcrun ppcrun-mock ppcbench tests/out tests/interrupt tests/trap tests/window
 
 # message translation and name server, with a stand-in for Mach
 ppcrun-mock: $(SRC) $(HDR) src/ports.h src/hostmach.h tests/machmock.c
