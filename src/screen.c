@@ -1,6 +1,10 @@
-/* Shows the guest's framebuffer on an iOS device's panel when RC_SCREEN is set.
- * SpringBoard and backboardd must be stopped (takeover.sh), as for ios/fill.c.
- * The guest writes big-endian xRGB; the surface wants BGRA bytes. */
+
+/* Present the guest framebuffer on an iOS device using IOSurface.
+ *
+ * RC_SCREEN enables presentation.
+ * The guest framebuffer contains big-endian xRGB pixels.
+ * IOSurface is populated with BGRA bytes.
+ */
 #include <stdint.h>
 #include <stdlib.h>
 #include "screen.h"
@@ -15,105 +19,312 @@ void *dlsym(void *, const char *);
 
 typedef const void *CFRef;
 typedef struct { float x, y, w, h; } Rect;
+typedef struct { float w, h; } Size;
 
 static struct {
     const uint8_t *guest;
     int w, h;
-    void *fb, *surface;
-    int (*lock)(void *, uint32_t, uint32_t *), (*unlock)(void *, uint32_t, uint32_t *);
+
+    void *fb;
+    void *surface;
+
+    int (*lock)(void *, uint32_t, uint32_t *);
+    int (*unlock)(void *, uint32_t, uint32_t *);
     void *(*base)(void *);
     size_t (*stride)(void *);
-    int (*begin)(void *, int *), (*set)(void *, int, void *, Rect, Rect, int), (*end)(void *);
+
+    int (*begin)(void *, int *);
+    int (*set)(void *, int, void *, Rect, Rect, int);
+    int (*end)(void *);
 } s;
 
 static int setup(void)
 {
 #define F "/System/Library/"
-    void *cf = dlopen(F "Frameworks/CoreFoundation.framework/CoreFoundation", 2);
-    void *io = dlopen(F "PrivateFrameworks/IOSurface.framework/IOSurface", 2);
-    void *mf = dlopen(F "PrivateFrameworks/IOMobileFramebuffer.framework/IOMobileFramebuffer", 2);
-    if (!cf || !io || !mf) return -1;
-    void *(*dict_new)(CFRef, long, const void *, const void *) = dlsym(cf, "CFDictionaryCreateMutable");
-    CFRef (*number)(CFRef, long, const void *) = dlsym(cf, "CFNumberCreate");
-    void (*dict_set)(void *, CFRef, CFRef) = dlsym(cf, "CFDictionarySetValue");
-    void *(*surface_new)(CFRef) = dlsym(io, "IOSurfaceCreate");
-    int (*display)(void **) = dlsym(mf, "IOMobileFramebufferGetMainDisplay");
+
+    void *cf = dlopen(
+        F "Frameworks/CoreFoundation.framework/CoreFoundation", 2);
+    void *io = dlopen(
+        F "PrivateFrameworks/IOSurface.framework/IOSurface", 2);
+    void *mf = dlopen(
+        F "PrivateFrameworks/IOMobileFramebuffer.framework/IOMobileFramebuffer",
+        2);
+
+    if (!cf || !io || !mf) {
+        rc_log("screen: framework loading failed\n");
+        return -1;
+    }
+
+    void *(*dict_new)(CFRef, long, const void *, const void *) =
+        dlsym(cf, "CFDictionaryCreateMutable");
+
+    CFRef (*number)(CFRef, long, const void *) =
+        dlsym(cf, "CFNumberCreate");
+
+    void (*dict_set)(void *, CFRef, CFRef) =
+        dlsym(cf, "CFDictionarySetValue");
+
+    void *(*surface_new)(CFRef) =
+        dlsym(io, "IOSurfaceCreate");
+
+    int (*display)(void **) =
+        dlsym(mf, "IOMobileFramebufferGetMainDisplay");
+
+    int (*display_size)(void *, Size *) =
+        dlsym(mf, "IOMobileFramebufferGetDisplaySize");
+
     s.lock = dlsym(io, "IOSurfaceLock");
     s.unlock = dlsym(io, "IOSurfaceUnlock");
     s.base = dlsym(io, "IOSurfaceGetBaseAddress");
     s.stride = dlsym(io, "IOSurfaceGetBytesPerRow");
+
     s.begin = dlsym(mf, "IOMobileFramebufferSwapBegin");
     s.set = dlsym(mf, "IOMobileFramebufferSwapSetLayer");
     s.end = dlsym(mf, "IOMobileFramebufferSwapEnd");
-    if (!dict_new || !number || !dict_set || !surface_new || !display || !s.lock ||
-        !s.unlock || !s.base || !s.stride || !s.begin || !s.set || !s.end) return -1;
-    if (display(&s.fb) || !s.fb) return -1;
 
-    void *dict = dict_new(0, 0, dlsym(cf, "kCFTypeDictionaryKeyCallBacks"),
-                          dlsym(cf, "kCFTypeDictionaryValueCallBacks"));
-    const struct { const char *key; int value; } props[] = {
-        { "kIOSurfaceWidth", s.w }, { "kIOSurfaceHeight", s.h },
-        { "kIOSurfaceBytesPerElement", 4 }, { "kIOSurfaceBytesPerRow", s.w * 4 },
-        { "kIOSurfaceAllocSize", s.w * s.h * 4 }, { "kIOSurfacePixelFormat", 0x42475241 },
+    if (!dict_new || !number || !dict_set || !surface_new ||
+        !display || !display_size ||
+        !s.lock || !s.unlock || !s.base || !s.stride ||
+        !s.begin || !s.set || !s.end) {
+        rc_log("screen: required framework symbol missing\n");
+        return -1;
+    }
+
+    if (display(&s.fb) || !s.fb) {
+        rc_log("screen: GetMainDisplay failed\n");
+        return -1;
+    }
+
+    Size panel = { 0, 0 };
+
+    if (display_size(s.fb, &panel) ||
+        panel.w <= 0 || panel.h <= 0) {
+        rc_log("screen: GetDisplaySize failed\n");
+        return -1;
+    }
+
+    if ((int)panel.w != s.w || (int)panel.h != s.h) {
+        rc_log("screen: framebuffer %dx%d, panel %.0fx%.0f\n",
+               s.w, s.h, panel.w, panel.h);
+        return -1;
+    }
+
+    if (s.w <= 0 || s.h <= 0 ||
+        s.w > 4096 || s.h > 4096) {
+        rc_log("screen: invalid framebuffer dimensions\n");
+        return -1;
+    }
+
+    void *dict = dict_new(
+        0, 0,
+        dlsym(cf, "kCFTypeDictionaryKeyCallBacks"),
+        dlsym(cf, "kCFTypeDictionaryValueCallBacks"));
+
+    if (!dict) {
+        rc_log("screen: dictionary creation failed\n");
+        return -1;
+    }
+
+    const struct {
+        const char *key;
+        int value;
+    } props[] = {
+        { "kIOSurfaceWidth", s.w },
+        { "kIOSurfaceHeight", s.h },
+        { "kIOSurfaceBytesPerElement", 4 },
+        { "kIOSurfaceBytesPerRow", s.w * 4 },
+        { "kIOSurfaceAllocSize", s.w * s.h * 4 },
+        { "kIOSurfacePixelFormat", 0x42475241 }
     };
+
     for (unsigned i = 0; i < sizeof props / sizeof *props; i++) {
         CFRef *key = dlsym(io, props[i].key);
-        if (!key) return -1;
-        dict_set(dict, *key, number(0, 3 /* SInt32 */, &props[i].value));
+
+        if (!key || !*key) {
+            rc_log("screen: missing IOSurface property %s\n",
+                   props[i].key);
+            return -1;
+        }
+
+        CFRef value = number(0, 3, &props[i].value);
+
+        if (!value) {
+            rc_log("screen: CFNumberCreate failed\n");
+            return -1;
+        }
+
+        dict_set(dict, *key, value);
     }
-    return (s.surface = surface_new(dict)) ? 0 : -1;
+
+    s.surface = surface_new(dict);
+
+    if (!s.surface) {
+        rc_log("screen: IOSurfaceCreate failed\n");
+        return -1;
+    }
+
+    size_t stride = s.stride(s.surface);
+
+    if (stride < (size_t)s.w * 4) {
+        rc_log("screen: invalid IOSurface stride %u\n",
+               (unsigned)stride);
+        return -1;
+    }
+
+    rc_log("screen: native display ready, %dx%d, stride %u\n",
+           s.w, s.h, (unsigned)stride);
+
+    return 0;
 }
 
 static void *present(void *arg)
 {
     (void)arg;
+
     uint32_t last = 0;
-    for (;; usleep(50000)) {
-        /* a cheap checksum, so that a still picture is not copied again */
-        uint32_t sum = 1;
+    int have_last = 0;
+    int error_reported = 0;
+
+    for (;;) {
+        usleep(50000);
+
         const uint32_t *g = (const uint32_t *)s.guest;
-        for (int i = 0; i < s.w * s.h; i++) sum = sum * 31 + g[i];
-        if (sum == last) continue;
+
+        if (!g)
+            continue;
+
+        /* Avoid copying a frame that has not changed. */
+        uint32_t sum = 1;
+
+        for (int i = 0; i < s.w * s.h; i++)
+            sum = sum * 31 + g[i];
+
+        if (have_last && sum == last)
+            continue;
+
         last = sum;
-        /* say what is there, so a black panel can be told from a blank buffer */
-        int lit = 0;
-        for (int i = 0; i < s.w * s.h; i++) lit += (__builtin_bswap32(g[i]) & 0xFFFFFF) != 0;
-        rc_log("screen: frame copied, %d of %d pixels not black\n", lit, s.w * s.h);
-        s.lock(s.surface, 0, 0);
+        have_last = 1;
+
+        if (s.lock(s.surface, 0, 0)) {
+            if (!error_reported) {
+                rc_log("screen: IOSurfaceLock failed\n");
+                error_reported = 1;
+            }
+            continue;
+        }
+
         uint8_t *out = s.base(s.surface);
         size_t stride = s.stride(s.surface);
+
+        if (!out || stride < (size_t)s.w * 4) {
+            s.unlock(s.surface, 0, 0);
+
+            if (!error_reported) {
+                rc_log("screen: invalid IOSurface memory\n");
+                error_reported = 1;
+            }
+            continue;
+        }
+
+        int lit = 0;
+
         for (int y = 0; y < s.h; y++) {
             uint32_t *row = (uint32_t *)(out + y * stride);
-            for (int x = 0; x < s.w; x++)
-                row[x] = __builtin_bswap32(g[y * s.w + x]) | 0xFF000000u;
+
+            for (int x = 0; x < s.w; x++) {
+                uint32_t pixel = __builtin_bswap32(
+                    g[y * s.w + x]);
+
+                if (pixel & 0x00FFFFFF)
+                    lit++;
+
+                /* Big-endian xRGB -> BGRA in little-endian memory. */
+                row[x] = pixel | 0xFF000000u;
+            }
         }
-        s.unlock(s.surface, 0, 0);
+
+        if (s.unlock(s.surface, 0, 0)) {
+            if (!error_reported) {
+                rc_log("screen: IOSurfaceUnlock failed\n");
+                error_reported = 1;
+            }
+            continue;
+        }
+
         int token = 0;
         Rect all = { 0, 0, s.w, s.h };
-        s.begin(s.fb, &token);
-        s.set(s.fb, 0, s.surface, all, all, 0);
-        s.end(s.fb);
+
+        int begin = s.begin(s.fb, &token);
+
+        if (begin) {
+            if (!error_reported) {
+                rc_log("screen: SwapBegin failed: 0x%x\n", begin);
+                error_reported = 1;
+            }
+            continue;
+        }
+
+        int set = s.set(s.fb, 0, s.surface, all, all, 0);
+        int end = s.end(s.fb);
+
+        if (set || end) {
+            if (!error_reported) {
+                rc_log("screen: SwapSetLayer 0x%x, SwapEnd 0x%x\n",
+                       set, end);
+                error_reported = 1;
+            }
+            continue;
+        }
+
+        error_reported = 0;
+
+        rc_log("screen: frame presented, %d/%d pixels not black\n",
+               lit, s.w * s.h);
     }
+
     return NULL;
 }
 
 void screen_show(const uint8_t *guest, int width, int height)
 {
     static int started;
-    if (started || !getenv("RC_SCREEN")) return;
-    started = 1;
+
+    if (started || !getenv("RC_SCREEN"))
+        return;
+
+    if (!guest || width <= 0 || height <= 0) {
+        rc_log("screen: invalid guest framebuffer\n");
+        return;
+    }
+
     s.guest = guest;
     s.w = width;
     s.h = height;
-    pthread_t t;
-    if (setup() || pthread_create(&t, NULL, present, NULL))
-        rc_log("screen: cannot open the display\n");
-    else
-        rc_log("screen: showing the guest framebuffer\n");
+
+    if (setup())
+        return;
+
+    pthread_t thread;
+
+    if (pthread_create(&thread, NULL, present, NULL)) {
+        rc_log("screen: pthread_create failed\n");
+        return;
+    }
+
+    pthread_detach(thread);
+    started = 1;
+
+    rc_log("screen: showing the guest framebuffer\n");
 }
+
 #else
+
 void screen_show(const uint8_t *guest, int width, int height)
 {
-    (void)guest; (void)width; (void)height;
+    (void)guest;
+    (void)width;
+    (void)height;
 }
+
 #endif
+
