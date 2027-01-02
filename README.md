@@ -16,6 +16,31 @@
 - src/syscall.c    exit, read, write, open, close, lseek, mmap, munmap
 - src/gmem.c       sparse guest address space
 
+## iOS display bridge (armv7)
+
+On iOS 8, the display path is split at the guest/native ABI boundary:
+
+1. Tiger's PowerPC WindowServer sends IOKit MIG requests through Rescriptus.
+2. `src/mach.c` implements the guest-facing IOKit subset used for the synthetic
+   `IOFramebuffer` and its `IODisplay` child. `io_connect_map_memory` exposes
+   a 768x1024, 32-bit xRGB guest framebuffer.
+3. When that VRAM mapping is created, `screen_show()` hands its guest address
+   to `src/screen.c`.
+4. On the ARMv7 host, `src/screen.c` dynamically loads CoreFoundation,
+   IOSurface, and IOMobileFramebuffer. It copies xRGB pixels into a BGRA
+   IOSurface and presents that surface as framebuffer layer 0.
+
+The guest IOKit objects are synthetic; guest Mach port names and PowerPC
+structures are never passed to the native frameworks. The native presenter
+uses IOSurface and IOMobileFramebuffer directly; it does not need to call the
+public IOKit.framework API to submit each frame. Set `RC_SCREEN=1` to enable
+presentation. The current bridge is specific to the 768x1024 iPad mini panel
+and does not yet implement general display modes, scaling, or input.
+
+`ios/fill.c` is the standalone native presentation test. The `takeover.sh`
+wrapper can stop SpringBoard/backboardd for an isolated takeover, but that is
+not a requirement of the IOSurface/IOMobileFramebuffer presentation path.
+
 ## Works
 Integer arithmetic, logic, shifts/rotates, compares, CR logic, carry,
 branches, integer loads/stores (incl. update, indexed, byte-reversed,

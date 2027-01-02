@@ -6,6 +6,7 @@ set -e
 export LC_ALL=C   # comm needs sorted input, and sort order depends on the locale
 cd "$(dirname "$0")/.."
 LD64=${LD64:-ld64}
+LLVM_NM=${LLVM_NM:-llvm-nm}
 O=ios/out; rm -rf $O; mkdir -p $O
 CF="-target armv7-apple-ios8.0 -mcpu=cortex-a9 -O2 -std=gnu11 -ffreestanding -fbuiltin
     -fno-stack-protector -ffp-contract=off -nostdlibinc -Iios/include"
@@ -16,8 +17,8 @@ clang $CF -c ios/fill.c -o $O/fill.o
 
 # A link-time stand-in for libSystem: just the names we import. The device's
 # real /usr/lib/libSystem.B.dylib is what gets loaded.
-for f in $O/*.o; do llvm-nm -u -j $f; done | grep '^_' | sort -u > $O/undef
-for f in $O/*.o; do llvm-nm --defined-only -j $f; done | sort -u > $O/def
+for f in $O/*.o; do "$LLVM_NM" -u -j $f; done | grep '^_' | sort -u > $O/undef
+for f in $O/*.o; do "$LLVM_NM" --defined-only -j $f; done | sort -u > $O/def
 {
     for s in $(comm -23 $O/undef $O/def) dyld_stub_binder; do
         case $s in

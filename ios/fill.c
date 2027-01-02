@@ -1,6 +1,7 @@
 /* Fills the screen with red, green, then blue, using IOMobileFramebuffer and
- * IOSurface. Run it with SpringBoard and backboardd stopped:
- *   sh takeover.sh 30 /var/mobile/rescriptus/fill [seconds per color]
+ * IOSurface. takeover.sh can provide an isolated takeover, but stopping
+ * SpringBoard/backboardd is not required by this presentation path:
+ *   ./fill [seconds per color]
  * Private frameworks are looked up at run time, so no SDK is needed. */
 #include <stdint.h>
 #include <stdio.h>

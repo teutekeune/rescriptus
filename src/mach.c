@@ -13,9 +13,10 @@
 #define MIG_BAD_ID (-303)
 #define KERN_NO_SPACE 3
 
-/* The start of a fake IOKit (device.defs, subsystem 2800). Object names are
- * above 0xF0000000, so messages to them come back here. There are two objects
- * so far: the input system and a framebuffer. */
+/* Tiger-facing IOKit compatibility. These synthetic guest objects implement
+ * the small IOKit/MIG surface WindowServer needs; they are not native iOS
+ * service ports. The framebuffer mapping is handed to screen.c, whose ARMv7
+ * bridge owns the real IOSurface/IOMobileFramebuffer objects. */
 #define IO_ITERATOR 0xF3000000u     /* + slot */
 #define IO_FRAMEBUFFER 0xF3000100u
 #define IO_HIDSYSTEM 0xF3000101u
