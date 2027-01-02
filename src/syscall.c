@@ -267,6 +267,27 @@ static void zero_guest(ppc_cpu *c, uint32_t addr, uint32_t len)
     memset(p, 0, len);
 }
 
+/* Puts the file's own pages under dst instead of copying them: they stay clean
+ * and shared between processes until the guest writes to them. The range must
+ * already be zeroed anonymous memory. Returns 0 if the caller has to copy. */
+static int map_file(uint8_t *dst, uint32_t len, int fd, off_t pos)
+{
+    size_t page = getpagesize();
+    struct stat st;
+    if (((uintptr_t)dst | (uintptr_t)pos) & (page - 1)) return 0;
+    if (fstat(fd, &st) || !S_ISREG(st.st_mode)) return 0;
+    if (pos >= st.st_size) return 1;                    /* all zeroes */
+    /* pages wholly past the end of the file would fault: leave them anonymous */
+    uint32_t n = st.st_size - pos < len ? (uint32_t)(st.st_size - pos) : len;
+    size_t whole = (n + page - 1) & ~(page - 1);
+    if (mmap(dst, whole, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_FIXED,
+             fd, pos) == MAP_FAILED)
+        return 0;
+    /* as before, nothing past len comes from the file */
+    if (n == len && whole > n && pos + n < st.st_size) memset(dst + n, 0, whole - n);
+    return 1;
+}
+
 /* returns 0 and the guest address, or a Darwin errno */
 static int do_mmap(ppc_cpu *c, uint32_t *out)
 {
@@ -299,7 +320,7 @@ static int do_mmap(ppc_cpu *c, uint32_t *out)
     if (!(flags & D_MAP_ANON)) {
         if (fcntl(fd, F_GETFL) < 0) return D_EBADF;
         zero_guest(c, first * PAGE, n * PAGE);
-        for (uint32_t done = 0; done < len;) {
+        for (uint32_t done = map_file(dst, len, fd, pos) ? len : 0; done < len;) {
             ssize_t got = pread(fd, dst + done, len - done, pos + done);
             if (got < 0) return guest_errno(errno);
             if (!got) break;                /* the rest stays zero */
