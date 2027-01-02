@@ -7,6 +7,7 @@
  */
 #include <stdint.h>
 #include <stdlib.h>
+#include <fcntl.h>
 #include "screen.h"
 #include "syscall.h"
 
@@ -248,6 +249,16 @@ static void *present(void *arg)
                 /* Big-endian xRGB -> BGRA in little-endian memory. */
                 row[x] = pixel | 0xFF000000u;
             }
+        }
+
+        /* RC_DUMP=file: keep the latest guest frame, as it is in memory */
+        const char *dump = getenv("RC_DUMP");
+        if (dump) {
+            int fd = open(dump, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+            if (fd < 0 || write(fd, g, (size_t)s.w * s.h * 4) != s.w * s.h * 4)
+                rc_log("screen: could not write %s\n", dump);
+            if (fd >= 0)
+                close(fd);
         }
 
         if (s.unlock(s.surface, 0, 0)) {
