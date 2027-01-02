@@ -376,25 +376,29 @@ uint32_t mach_message(ppc_cpu *c, uint32_t msg, uint32_t rcv_size)
 
         if (screen && screen_at) {
             /* Repeated requests for this synthetic framebuffer return the
-             * same guest mapping, rather than allocating a second buffer. */
+             * same guest mapping, rather than allocating a second buffer.
+             * WindowServer may have deallocated the range just before asking,
+             * so claim it again; this fails harmlessly if it is still ours. */
             at = screen_at;
+            darwin_vm_allocate(c, &at, len, 1);
             if (!(options & IO_MAP_ANYWHERE) && requested_at && requested_at != at)
                 rc_log("IOKit framebuffer: caller requested %x, existing map is %x\n",
                        requested_at, at);
-        } else if (screen && requested_at && !(options & IO_MAP_ANYWHERE)) {
-            /* Keep the caller's pre-reserved address. Allocating a different
-             * anonymous region here makes WindowServer draw somewhere other
-             * than the buffer the display path expects. */
-            at = requested_at;
-            if ((at & 4095u) || !guest_ok(c, at, len)) {
-                rc_log("IOKit framebuffer: invalid requested mapping %x (%u bytes)\n",
-                       at, len);
-                ret = 1;                 /* KERN_INVALID_ADDRESS */
-                break;
+        } else {
+            /* The caller may pass an address it reserved and then released.
+             * Use it only if the allocator can hand it to us: pages that are
+             * not marked used get given out again and overwrite the screen. */
+            int fixed = screen && requested_at && !(requested_at & 4095u) &&
+                        !(options & IO_MAP_ANYWHERE) &&
+                        guest_ok(c, requested_at, len);
+            at = fixed ? requested_at : 0;
+            if (!fixed || darwin_vm_allocate(c, &at, len, 1)) {
+                at = 0;
+                if (darwin_vm_allocate(c, &at, len, 0)) {
+                    ret = KERN_NO_SPACE;
+                    break;
+                }
             }
-        } else if (darwin_vm_allocate(c, &at, len, 0)) {
-            ret = KERN_NO_SPACE;
-            break;
         }
 
         rc_log("IOKit map memory type %u on %x: %u bytes at %x\n",
