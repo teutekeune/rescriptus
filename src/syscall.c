@@ -371,6 +371,27 @@ void darwin_vm_free(ppc_cpu *c, uint32_t addr, uint32_t len)
     jit_flush_range(addr, len);
 }
 
+/* Only what `used` tracks: not the stack, commpage or shared windows. */
+int darwin_vm_region(uint32_t *addr, uint32_t *size)
+{
+    uint32_t p = *addr / PAGE;
+    while (p < PAGES && !used[p]) p++;
+    if (p >= PAGES) return -1;
+    uint32_t end = p;
+    while (p && used[p - 1]) p--;
+    while (end < PAGES && used[end]) end++;
+    *addr = p * PAGE;
+    *size = (end - p) * PAGE;
+    return 0;
+}
+
+uint32_t darwin_vm_size(void)
+{
+    uint32_t n = 0;
+    for (uint32_t p = 0; p < PAGES; p++) n += used[p];
+    return n * PAGE;
+}
+
 /* One line to RC_LOG, or stderr without it. The file is opened each time, so
  * that a guest which daemonizes (closing or replacing its fds) cannot lose it. */
 void rc_log(const char *fmt, ...)

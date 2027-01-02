@@ -10,6 +10,9 @@ int darwin_syscall(ppc_cpu *cpu);
 /* anonymous guest memory, shared by mmap and the Mach vm calls; 0 on success */
 int darwin_vm_allocate(ppc_cpu *cpu, uint32_t *addr, uint32_t len, int fixed);
 void darwin_vm_free(ppc_cpu *cpu, uint32_t addr, uint32_t len);
+/* The run of allocated pages at or above *addr. 0, or -1 if there is none. */
+int darwin_vm_region(uint32_t *addr, uint32_t *size);
+uint32_t darwin_vm_size(void);                   /* bytes allocated */
 /* shared with process.c */
 void rc_log(const char *fmt, ...);
 void rc_backtrace(ppc_cpu *c, const char *what);

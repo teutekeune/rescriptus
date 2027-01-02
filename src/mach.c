@@ -484,6 +484,48 @@ uint32_t mach_message(ppc_cpu *c, uint32_t msg, uint32_t rcv_size)
         put32(m + 24, 1); put32(m + 28, ports_on ? FAKE_PORT : 0x503); put32(m + 32, 0);
         put32(m + 36, MOVE_SEND << 8);              /* disposition, type */
         return 0;
+    case 3405: {                    /* task_info(flavor, count): times are zero */
+        if (ports_other_task(be32(m + 8))) { ret = 4; break; }
+        /* TASK_EVENTS_INFO, TASK_THREAD_TIMES_INFO, TASK_BASIC_INFO */
+        uint32_t n = arg[0] == 2 ? 8 : arg[0] == 3 ? 4 : arg[0] == 4 ? 8 : 0;
+        if (!n || arg[1] < n) {
+            rc_log("task_info flavor %u, count %u\n", arg[0], arg[1]);
+            ret = 4;
+            break;
+        }
+        out[0] = n;
+        if (arg[0] == 4) {          /* suspend, virtual, resident, times, policy */
+            out[2] = out[3] = darwin_vm_size();
+            out[8] = 1;             /* POLICY_TIMESHARE */
+        }
+        size = 40 + 4 * n;
+        break;
+    }
+    case 3800: {                    /* vm_region(address, flavor, count) */
+        uint32_t at = arg[0], len;
+        if (arg[1] != 10 || arg[2] < 8) {           /* VM_REGION_BASIC_INFO */
+            rc_log("vm_region flavor %u, count %u\n", arg[1], arg[2]);
+            ret = 4;
+            break;
+        }
+        if (darwin_vm_region(&at, &len)) { ret = 1; break; }    /* INVALID_ADDRESS */
+        if (rcv_size < 92 || !guest_ok(c, msg, 92)) return 0x10004004;
+        put32(m, 0x80001200); put32(m + 4, 92); put32(m + 8, 0);
+        put32(m + 12, local); put32(m + 16, 0); put32(m + 20, id + 100);
+        put32(m + 24, 1); put32(m + 28, 0); put32(m + 32, 0);   /* no object name */
+        put32(m + 36, 0x1100);
+        memset(m + 40, 0, 52);                      /* NDR, results */
+        put32(m + 48, at); put32(m + 52, len); put32(m + 56, 8);
+        put32(m + 60, 7); put32(m + 64, 7);         /* protection, maximum */
+        put32(m + 68, 1);                           /* VM_INHERIT_COPY */
+        return 0;
+    }
+    case 3810:                      /* vm_msync(address, size, flags) */
+        /* private file mappings are never written back; shared ones are real
+         * host mappings, already coherent */
+        if ((arg[2] & 3) == 3) ret = 4;             /* both async and sync */
+        else if (arg[1] && !guest_ok(c, arg[0], arg[1])) ret = 1;
+        break;
     case 3801: {                                    /* vm_allocate */
         uint32_t at = arg[0];
         if (darwin_vm_allocate(c, &at, arg[1], !(arg[2] & 1))) ret = KERN_NO_SPACE;

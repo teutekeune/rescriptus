@@ -19,6 +19,12 @@ $P-as -mregnames -a32 -mbig ../threads.s -o threads.o && $P-ld -Ttext=0x100000 t
 $P-objcopy -O binary threads.elf threads.bin
 timeout 30 qemu-arm ../../ppcrun threads.bin; have=$?
 [ $have = 42 ] || { echo "threads: want 42, got $have"; fail=$((fail+1)); }
+# task_info, vm_region, vm_msync
+$P-as -mregnames -a32 -mbig ../vmcalls.s -o vmcalls.o && $P-ld -N -Ttext=0x2000 vmcalls.o -o vmcalls.elf || exit 1
+$P-objcopy -O binary vmcalls.elf vmcalls.bin
+python3 ../mkmacho.py vmcalls.bin vmcalls.ppc thin
+qemu-arm ../../ppcrun vmcalls.ppc; have=$?
+[ $have = 42 ] || { echo "vmcalls: want 42, got $have"; fail=$((fail+1)); }
 # static Mach-O loading, thin and fat
 $P-as ../hello.s -o hello.o && $P-ld -Ttext=0x2000 hello.o -o hello.elf || exit 1
 $P-objcopy -O binary hello.elf hello.bin
