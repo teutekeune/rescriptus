@@ -418,6 +418,7 @@ port_t mach_task_self_;
 port_t mach_reply_port(void) { return 0; }
 int mach_port_allocate(port_t t, int r, port_t *n) { (void)t; (void)r; (void)n; return 4; }
 int mach_port_destroy(port_t t, port_t n) { (void)t; (void)n; return 4; }
+int mach_port_rename(port_t t, port_t o, port_t n) { (void)t; (void)o; (void)n; return 4; }
 int mach_port_type(port_t t, port_t n, uint32_t *y) { (void)t; (void)n; (void)y; return 4; }
 int mach_port_deallocate(port_t t, port_t n) { (void)t; (void)n; return 4; }
 int mach_port_mod_refs(port_t t, port_t n, int r, int d) { (void)t; (void)n; (void)r; (void)d; return 4; }
