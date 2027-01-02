@@ -42,8 +42,8 @@ int main(int argc, char **argv)
     const char *range = getenv("RC_BLOCKS");
     if (range) {
         char *dash;
-        trace_lo = strtol(range, &dash, 16);
-        if (*dash == '-') trace_hi = strtol(dash + 1, NULL, 16);
+        trace_lo = strtoul(range, &dash, 16);
+        if (*dash == '-') trace_hi = strtoul(dash + 1, NULL, 16);
         jit_block_hook = log_block;
     }
     static uint8_t file[16u << 20];
