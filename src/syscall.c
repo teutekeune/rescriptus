@@ -320,13 +320,19 @@ static int do_mmap(ppc_cpu *c, uint32_t *out)
     if (!(flags & D_MAP_ANON)) {
         if (fcntl(fd, F_GETFL) < 0) return D_EBADF;
         zero_guest(c, first * PAGE, n * PAGE);
-        for (uint32_t done = map_file(dst, len, fd, pos) ? len : 0; done < len;) {
+        int mapped = map_file(dst, len, fd, pos);
+        rc_log("mmap: file %u bytes at %x, offset %u: %s\n", len, first * PAGE,
+               (unsigned)pos, mapped ? "mapped" : "COPIED");
+        for (uint32_t done = mapped ? len : 0; done < len;) {
             ssize_t got = pread(fd, dst + done, len - done, pos + done);
             if (got < 0) return guest_errno(errno);
             if (!got) break;                /* the rest stays zero */
             done += got;
         }
     } else {
+        if (len >= 256u << 10)
+            rc_log("mmap: anon %u bytes at %x%s\n", len, first * PAGE,
+                   first * PAGE < c->mem_size ? "" : ", zeroed by memset (resident)");
         zero_guest(c, first * PAGE, n * PAGE);
     }
     for (uint32_t p = first; p < first + n && p < PAGES; p++)
