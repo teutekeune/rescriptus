@@ -178,6 +178,34 @@ static int setup(void)
     return 0;
 }
 
+static const uint8_t *memory;
+static size_t memory_size;
+
+void screen_memory(const uint8_t *base, size_t size)
+{
+    memory = base;
+    memory_size = size;
+}
+
+/* "touch /var/mobile/dumpmem" writes the guest's low memory out, once. */
+static void dump_memory(void)
+{
+    if (!memory || unlink("/var/mobile/dumpmem"))
+        return;
+    int fd = open("/var/mobile/mem.raw", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    size_t done = 0;
+    while (fd >= 0 && done < memory_size) {
+        ssize_t n = write(fd, memory + done, memory_size - done);
+        if (n <= 0)
+            break;
+        done += (size_t)n;
+    }
+    if (fd >= 0)
+        close(fd);
+    rc_log("screen: dumped %u of %u bytes, framebuffer at offset %x\n", (unsigned)done,
+           (unsigned)memory_size, (unsigned)(s.guest - memory));
+}
+
 static void *present(void *arg)
 {
     (void)arg;
@@ -188,6 +216,7 @@ static void *present(void *arg)
 
     for (;;) {
         usleep(50000);
+        dump_memory();
 
         const uint32_t *g = (const uint32_t *)s.guest;
 
@@ -341,6 +370,12 @@ void screen_show(const uint8_t *guest, int width, int height)
 }
 
 #else
+
+void screen_memory(const uint8_t *base, size_t size)
+{
+    (void)base;
+    (void)size;
+}
 
 void screen_show(const uint8_t *guest, int width, int height)
 {

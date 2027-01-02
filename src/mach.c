@@ -397,6 +397,7 @@ uint32_t mach_message(ppc_cpu *c, uint32_t msg, uint32_t rcv_size)
                type, connection, len, at);
         if (screen) {
             screen_at = at;
+            screen_memory(guest_ptr(c, 0), c->mem_size);
             screen_show(guest_ptr(c, at), FB_WIDTH, FB_HEIGHT);
         }
         out[0] = at;
