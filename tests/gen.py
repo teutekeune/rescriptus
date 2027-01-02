@@ -27,7 +27,7 @@ FR = lambda: random.randint(1, 10)
 for n in range(600):
     d, a, b = R(), R(), R()
     dot = random.choice(["", "."])
-    k = random.randrange(20)
+    k = random.randrange(21)
     if k == 0:
         op = random.choice("add addc adde subf subfc subfe mullw mulhw mulhwu and andc or orc nor xor nand eqv slw srw sraw".split())
         print(f" {op}{dot} {d},{a},{b}")
@@ -112,6 +112,12 @@ for n in range(600):
             print(f" {first}\n b{cc} {f},1f\n addi {d},{d},11\n1:")
         else:                           # conditional return
             print(f" bl 8f\n b 9f\n8: {first}\n b{cc}lr {f}\n addi {d},{d},13\n blr\n9:")
+    elif k == 20:                       # fsel, mffs, stfiwx, mtfsf
+        x, y, z, w = FR(), FR(), FR(), FR()
+        o = 4 * random.randrange(8, 48)
+        print(f" fsel {x},{y},{z},{w}\n mffs {y}\n addi 27,31,{o}\n stfiwx {y},0,27\n lfd {y},8(31)")
+        print(f" lwz {d},{o}(31)\n clrlwi {d},{d},30\n stw {d},{o}(31)")  # compare rounding mode only
+        print(f" mtfsf {random.randrange(256)&0xfc},{z}\n mtfsfi 7,0")   # no exception enables
     elif k == 12:
         nb, r = random.randint(1, 32), random.randint(14, 18)
         print(f" addi 27,31,{random.randrange(200)}\n {random.choice(['lswi','stswi'])} {r},27,{nb}")
