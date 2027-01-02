@@ -619,6 +619,23 @@ int darwin_syscall(ppc_cpu *c)
         threads_yield();
         r[3] = 0;
         return -1;
+    case -62: {     /* clock_sleep_trap(clock, type, sec, nsec, &wake_time) */
+        uint64_t t = (uint64_t)r[5] * 25000000 + r[6] / 40, now;    /* ticks */
+        uint32_t at = r[7];
+        if (r[4] > 1 || r[6] >= 1000000000u) { r[3] = 18; return -1; } /* KERN_INVALID_VALUE */
+        uint64_t deadline = r[4] ? guest_ticks() + t : t;   /* 1 = TIME_RELATIVE */
+        r[3] = 0;
+        while ((now = guest_ticks()) < deadline) {
+            if (signals_pending()) { r[3] = 14; break; }    /* KERN_ABORTED */
+            uint64_t left = deadline - now;
+            BLOCKING(usleep(left > 250000 ? 10000 : left / 25 + 1));
+        }
+        if (at && guest_ok(c, at, 8)) {                     /* mach_timespec */
+            put32(guest_ptr(c, at), now / 25000000);
+            put32(guest_ptr(c, at + 4), now % 25000000 * 40);
+        }
+        return -1;
+    }
     case -90: {                             /* mach_wait_until(deadline) */
         uint64_t deadline = (uint64_t)r[3] << 32 | r[4], now;
         r[3] = 0;
